@@ -1,6 +1,6 @@
 'use server';
 
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { and, eq, ne } from 'drizzle-orm';
@@ -15,7 +15,7 @@ import {
 } from '@/lib/auth-helpers';
 import {
   EMAIL_REGEX,
-  checkChallengeRateLimits,
+  consumeDirectRegistrationRateLimit,
   generatePersonalRecoveryCode,
   hashRecoveryCode,
   isValidUsername,
@@ -31,7 +31,7 @@ import {
 } from '@/lib/auth-challenges';
 import { isDuplicateKeyError } from '@/lib/db/errors';
 import { mysqlDb } from '@/db/mysql';
-import { account, authChallenges, recoveryCodes, session, user } from '@/db/schema/mysql/auth';
+import { account, recoveryCodes, session, user } from '@/db/schema/mysql/auth';
 import { departments, profiles } from '@/db/schema/mysql/academic';
 
 export interface AuthActionResult {
@@ -41,8 +41,54 @@ export interface AuthActionResult {
   cooldownSeconds?: number;
   expiresMinutes?: number;
   recoveryCode?: string;
+  sessionEstablished?: boolean;
   error?: string;
   redirectTo?: string;
+}
+
+const SESSION_COOKIE_NAMES = [
+  '__Secure-exitexam.session_token',
+  'exitexam.session_token',
+  '__Secure-exitexam-session_token',
+  'exitexam-session_token',
+] as const;
+
+async function verifyPropagatedSession(expectedToken: string, userId: string): Promise<boolean> {
+  if (!expectedToken || !userId) return false;
+  try {
+    const [sessionRow] = await mysqlDb
+      .select({ id: session.id, userId: session.userId, expiresAt: session.expiresAt })
+      .from(session)
+      .where(and(eq(session.token, expectedToken), eq(session.userId, userId)))
+      .limit(1);
+
+    if (!sessionRow) return false;
+    const expiresMs =
+      sessionRow.expiresAt instanceof Date
+        ? sessionRow.expiresAt.getTime()
+        : new Date(sessionRow.expiresAt).getTime();
+    if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+      return false;
+    }
+
+    const cookieStore = await cookies();
+    for (const cookieName of SESSION_COOKIE_NAMES) {
+      const rawVal = cookieStore.get(cookieName)?.value;
+      if (!rawVal) continue;
+      let decoded = rawVal;
+      try {
+        decoded = decodeURIComponent(rawVal);
+      } catch {
+        decoded = rawVal;
+      }
+      if (decoded === expectedToken || decoded.startsWith(`${expectedToken}.`)) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 async function getClientIpFromHeaders(): Promise<string | null> {
@@ -172,6 +218,21 @@ export async function registerStudent(
     };
   }
 
+  // Durably rate-limit and record every registration attempt independently of account
+  // creation and BEFORE department lookups or expensive password hashing.
+  const ipAddress = await getClientIpFromHeaders();
+  try {
+    const rateLimit = await consumeDirectRegistrationRateLimit({
+      identifier: email,
+      ipAddress,
+    });
+    if (!rateLimit.allowed) {
+      return { error: rateLimit.error || 'Too many registration requests. Please try again shortly.' };
+    }
+  } catch {
+    return { error: 'Unable to process registration right now. Please try again shortly.' };
+  }
+
   // Validate optional department before creating account
   if (departmentId) {
     const [dept] = await mysqlDb
@@ -193,40 +254,9 @@ export async function registerStudent(
   const newUserId = crypto.randomUUID();
   const rawRecoveryCode = generatePersonalRecoveryCode();
   const recoveryCodeHash = hashRecoveryCode(newUserId, rawRecoveryCode);
-  const ipAddress = await getClientIpFromHeaders();
 
   try {
     await mysqlDb.transaction(async (tx) => {
-      const serverNow = new Date(Math.floor(Date.now() / 1000) * 1000);
-      const rate = await checkChallengeRateLimits({
-        tx,
-        purpose: 'student_register',
-        identifier: email,
-        ipAddress,
-        serverNow,
-        cooldownSecondsOverride: 0,
-        maxPerIdentifierOverride: 10,
-        maxPerIpOverride: 30,
-      });
-      if (!rate.allowed) {
-        throw new Error('RATE_LIMITED');
-      }
-
-      await tx.insert(authChallenges).values({
-        id: crypto.randomUUID(),
-        purpose: 'student_register',
-        identifier: email,
-        userId: null,
-        secretHash: crypto.randomUUID(),
-        attemptCount: 0,
-        maxAttempts: 5,
-        resendCount: rate.nextResendCount,
-        lastSentAt: serverNow,
-        expiresAt: serverNow,
-        usedAt: serverNow,
-        requestedIp: ipAddress,
-      });
-
       const [existingEmail] = await tx
         .select({ id: user.id })
         .from(user)
@@ -286,9 +316,6 @@ export async function registerStudent(
       });
     });
   } catch (err: unknown) {
-    if (err instanceof Error && err.message === 'RATE_LIMITED') {
-      return { error: 'Too many registration requests. Please try again shortly.' };
-    }
     if (err instanceof Error && err.message === 'ACCOUNT_EXISTS') {
       return { error: 'An account with this email address already exists.' };
     }
@@ -306,10 +333,15 @@ export async function registerStudent(
       body: { email, password },
       headers: await headers(),
     });
-    if (signInResult?.token) {
+    if (
+      signInResult?.token &&
+      signInResult?.user?.id === newUserId &&
+      (await verifyPropagatedSession(signInResult.token, newUserId))
+    ) {
       return {
         success: true,
         recoveryCode: rawRecoveryCode,
+        sessionEstablished: true,
         redirectTo: '/student',
       };
     }
@@ -320,6 +352,9 @@ export async function registerStudent(
   return {
     success: true,
     recoveryCode: rawRecoveryCode,
+    sessionEstablished: false,
+    message:
+      'Your student account and recovery code were saved, but automatic sign-in could not be verified. Please sign in manually.',
     redirectTo: '/login?message=Registration+complete.+Please+sign+in+with+your+credentials.',
   };
 }
@@ -380,12 +415,12 @@ export async function loginUser(
       .limit(1);
 
     if (!profile) {
-      await auth.api.signOut({ headers: headers() });
+      await auth.api.signOut({ headers: await headers() });
       return { error: 'User profile not found. Please contact administration.' };
     }
 
     if (profile.accountStatus !== 'active') {
-      await auth.api.signOut({ headers: headers() });
+      await auth.api.signOut({ headers: await headers() });
       return {
         error: `Your account status is "${profile.accountStatus}". Access denied. Contact support.`,
       };
@@ -410,7 +445,7 @@ export async function loginUser(
 
 export async function logoutUser(): Promise<void> {
   try {
-    await auth.api.signOut({ headers: headers() });
+    await auth.api.signOut({ headers: await headers() });
   } catch {
     // Proceed cleanly to login even if session was already invalidated
   }

@@ -38,6 +38,8 @@ export function RegisterForm({ departments }: RegisterFormProps) {
 
   const [issuedRecoveryCode, setIssuedRecoveryCode] = useState<string | null>(null);
   const [pendingRedirect, setPendingRedirect] = useState<string>('/student');
+  const [sessionEstablished, setSessionEstablished] = useState(true);
+  const [sessionFallbackMessage, setSessionFallbackMessage] = useState<string | null>(null);
   const [acknowledgedSaved, setAcknowledgedSaved] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -73,8 +75,12 @@ export function RegisterForm({ departments }: RegisterFormProps) {
     }
 
     if (res.recoveryCode) {
+      const targetRedirect = res.redirectTo || '/student';
+      const hasSession = res.sessionEstablished !== false && !targetRedirect.startsWith('/login');
       setIssuedRecoveryCode(res.recoveryCode);
-      setPendingRedirect(res.redirectTo || '/student');
+      setPendingRedirect(targetRedirect);
+      setSessionEstablished(hasSession);
+      setSessionFallbackMessage(hasSession ? null : res.message || 'Your account was created, but automatic sign-in could not be verified. Please sign in after saving your recovery code.');
       setAcknowledgedSaved(false);
       setCopiedCode(false);
       setStep('recovery');
@@ -246,6 +252,10 @@ export function RegisterForm({ departments }: RegisterFormProps) {
             </div>
           </div>
 
+          {!sessionEstablished && sessionFallbackMessage && (
+            <Alert type="warning" message={sessionFallbackMessage} />
+          )}
+
           <div className="p-5 rounded-xl bg-[#0F1F3A] text-white border border-[#1E3A63] space-y-3 text-center shadow-xs">
             <div className="text-[11px] uppercase tracking-wider text-blue-200/80 flex items-center justify-center gap-1.5">
               <KeyRound className="h-3.5 w-3.5 text-[#3B82F6]" />
@@ -300,7 +310,7 @@ export function RegisterForm({ departments }: RegisterFormProps) {
             disabled={!acknowledgedSaved}
             onClick={handleContinueAfterAcknowledge}
           >
-            Continue to Student Portal
+            {sessionEstablished ? 'Continue to Student Portal' : 'Continue to Sign In'}
             <ArrowRight className="h-4 w-4 ml-2" />
           </Button>
         </div>

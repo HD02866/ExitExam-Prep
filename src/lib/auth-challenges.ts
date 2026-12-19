@@ -1,7 +1,9 @@
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { and, count, desc, eq, gte, isNull, ne } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/mysql2';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
-import { mysqlDb } from '@/db/mysql';
+import { mysqlDb, mysqlPool } from '@/db/mysql';
+import * as mysqlSchema from '@/db/schema/mysql/index';
 import { account, authChallenges, recoveryCodes, session, user } from '@/db/schema/mysql/auth';
 import { profiles } from '@/db/schema/mysql/academic';
 import { isEmailDeliveryConfigured, sendTransactionalEmail } from '@/lib/email/mailer';
@@ -143,6 +145,7 @@ export async function checkChallengeRateLimits(params: {
   cooldownSecondsOverride?: number;
   maxPerIdentifierOverride?: number;
   maxPerIpOverride?: number;
+  maxDirectBurstOverride?: number;
 }): Promise<{ allowed: boolean; error?: string; retryAfterSeconds?: number; nextResendCount: number }> {
   const cfg = getAuthChallengeConfig();
   const windowStart = new Date(params.serverNow.getTime() - cfg.rateWindowSeconds * 1000);
@@ -240,7 +243,7 @@ export async function checkChallengeRateLimits(params: {
           gte(authChallenges.createdAt, windowStart)
         )
       );
-    if (Number(directCountRow?.total ?? 0) >= cfg.maxDirectBurstWindow) {
+    if (Number(directCountRow?.total ?? 0) >= (params.maxDirectBurstOverride ?? cfg.maxDirectBurstWindow)) {
       return {
         allowed: false,
         error: 'Authentication verification service is temporarily busy. Please try again later.',
@@ -253,6 +256,106 @@ export async function checkChallengeRateLimits(params: {
     allowed: true,
     nextResendCount: emailRequestsInWindow + 1,
   };
+}
+
+/**
+ * Durably and atomically checks + records a direct student registration attempt
+ * in its own committed transaction, BEFORE expensive password hashing or account
+ * creation. Uses a MySQL advisory lock so concurrent requests across identifiers,
+ * IPs, or direct (non-proxy) mode cannot race past rate-limit thresholds, and
+ * ensures failed registration attempts remain recorded.
+ */
+export async function consumeDirectRegistrationRateLimit(params: {
+  identifier: string;
+  ipAddress: string | null;
+  maxPerIdentifier?: number;
+  maxPerIp?: number;
+  maxDirectBurst?: number;
+}): Promise<{ allowed: boolean; error?: string }> {
+  const normalizedId = normalizeEmail(params.identifier);
+  const lockDigest = createHash('sha256')
+    .update('exitexam:rate-limit:student_register')
+    .digest('hex')
+    .slice(0, 40);
+  const lockKey = `ee_rl_${lockDigest}`;
+
+  // Hold the advisory lock on the SAME dedicated MySQL connection across the
+  // entire transaction (BEGIN -> count check -> INSERT -> COMMIT) so concurrent
+  // callers cannot observe pre-commit counts after RELEASE_LOCK.
+  const connection = await mysqlPool.getConnection();
+  let lockAcquired = false;
+  let inTx = false;
+  try {
+    const [lockExecResult] = await connection.query('SELECT GET_LOCK(?, 5) AS acquired', [
+      lockKey,
+    ]);
+    const lockRows = Array.isArray(lockExecResult)
+      ? (lockExecResult as Array<{ acquired?: number | bigint | null }>)
+      : [];
+    lockAcquired = Number(lockRows[0]?.acquired ?? 0) === 1;
+    if (!lockAcquired) {
+      return {
+        allowed: false,
+        error: 'Too many concurrent registration requests. Please try again shortly.',
+      };
+    }
+
+    await connection.beginTransaction();
+    inTx = true;
+    const tx = drizzle(connection, { schema: mysqlSchema, mode: 'default' });
+    const serverNow = nowServerSecond();
+
+    const rate = await checkChallengeRateLimits({
+      tx: tx as unknown as Parameters<Parameters<typeof mysqlDb.transaction>[0]>[0],
+      purpose: 'student_register',
+      identifier: normalizedId,
+      ipAddress: params.ipAddress,
+      serverNow,
+      cooldownSecondsOverride: 0,
+      maxPerIdentifierOverride: params.maxPerIdentifier ?? 10,
+      maxPerIpOverride: params.maxPerIp ?? 30,
+      maxDirectBurstOverride: params.maxDirectBurst,
+    });
+
+    if (!rate.allowed) {
+      await connection.rollback();
+      inTx = false;
+      return {
+        allowed: false,
+        error: 'Too many registration requests. Please try again shortly.',
+      };
+    }
+
+    await tx.insert(authChallenges).values({
+      id: crypto.randomUUID(),
+      purpose: 'student_register',
+      identifier: normalizedId,
+      userId: null,
+      secretHash: randomBytes(32).toString('hex'),
+      attemptCount: 0,
+      maxAttempts: 5,
+      resendCount: rate.nextResendCount,
+      lastSentAt: serverNow,
+      expiresAt: serverNow,
+      usedAt: serverNow,
+      requestedIp: params.ipAddress,
+      createdAt: serverNow,
+    });
+
+    await connection.commit();
+    inTx = false;
+    return { allowed: true };
+  } catch (err) {
+    if (inTx) {
+      await connection.rollback().catch(() => undefined);
+    }
+    throw err;
+  } finally {
+    if (lockAcquired) {
+      await connection.query('SELECT RELEASE_LOCK(?)', [lockKey]).catch(() => undefined);
+    }
+    connection.release();
+  }
 }
 
 export interface IssueOtpResult {
