@@ -26,7 +26,7 @@ const requestCache: typeof React.cache =
 
 export const getCurrentSession = requestCache(async () => {
   const sessionData = await auth.api.getSession({
-    headers: headers(),
+    headers: await headers(),
   });
   return sessionData ?? null;
 });

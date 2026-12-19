@@ -18,10 +18,11 @@ import { ArrowLeft, ShieldAlert } from 'lucide-react';
 export const dynamic = 'force-dynamic';
 
 interface PageProps {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
 export default async function StudentExamInstructionsPage({ params }: PageProps) {
+  const { id } = await params;
   const { profile } = await requireAuth();
 
   if (profile.role !== 'student') {
@@ -44,16 +45,16 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
   const [examExists] = await mysqlDb
     .select({ id: exams.id })
     .from(exams)
-    .where(eq(exams.id, params.id))
+    .where(eq(exams.id, id))
     .limit(1);
 
   if (!examExists) {
     notFound();
   }
 
-  await syncExpiredAttemptsForStudent(profile.id, params.id);
+  await syncExpiredAttemptsForStudent(profile.id, id);
 
-  const eligibility = await checkStudentExamEligibility(profile, params.id);
+  const eligibility = await checkStudentExamEligibility(profile, id);
   if (!eligibility.eligible || !eligibility.exam || !eligibility.department) {
     return (
       <div className="max-w-xl mx-auto py-12 text-center space-y-4">
@@ -84,7 +85,7 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
       .where(
         and(
           eq(examAttempts.studentId, profile.id),
-          eq(examAttempts.examId, params.id)
+          eq(examAttempts.examId, id)
         )
       )
       .orderBy(desc(examAttempts.attemptNumber)),
@@ -96,7 +97,7 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
       .where(
         and(
           eq(examRetakeAuthorizations.studentId, profile.id),
-          eq(examRetakeAuthorizations.examId, params.id),
+          eq(examRetakeAuthorizations.examId, id),
           isNull(examRetakeAuthorizations.revokedAt)
         )
       ),

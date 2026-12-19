@@ -23,10 +23,25 @@ declare global {
  * Lazy connection pooling: creating the pool does not connect or execute queries immediately.
  */
 function createMySqlPool(): Pool {
+  const discreteConfigAvailable = Boolean(
+    process.env.MYSQL_HOST &&
+    process.env.MYSQL_USER &&
+    process.env.MYSQL_PASSWORD &&
+    process.env.MYSQL_DATABASE
+  );
+
   const connectionUri =
     process.env.MYSQL_DATABASE_URL ||
     (process.env.DATABASE_URL?.startsWith('mysql://') ? process.env.DATABASE_URL : undefined) ||
-    'mysql://exitexam_user:placeholder_password@localhost:3306/exitexam_prep';
+    (discreteConfigAvailable
+      ? `mysql://${encodeURIComponent(process.env.MYSQL_USER!)}:${encodeURIComponent(process.env.MYSQL_PASSWORD!)}@${process.env.MYSQL_HOST}:${process.env.MYSQL_PORT || '3306'}/${encodeURIComponent(process.env.MYSQL_DATABASE!)}`
+      : undefined);
+
+  if (!connectionUri) {
+    throw new Error(
+      'MySQL configuration missing: set MYSQL_DATABASE_URL or all required MYSQL_* connection variables.'
+    );
+  }
 
   const poolOptions: PoolOptions = {
     uri: connectionUri,

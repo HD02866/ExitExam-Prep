@@ -9,10 +9,11 @@ import { Button } from '@/components/ui/Button';
 export const dynamic = 'force-dynamic';
 
 interface PageProps {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
 export default async function StudentTakeExamPage({ params }: PageProps) {
+  const { id } = await params;
   const { profile } = await requireAuth();
 
   if (profile.role !== 'student') {
@@ -32,7 +33,7 @@ export default async function StudentTakeExamPage({ params }: PageProps) {
     );
   }
 
-  const res = await getSafeExamRoomSession(params.id);
+  const res = await getSafeExamRoomSession(id);
 
   if (res.redirectTo) {
     redirect(res.redirectTo);
@@ -46,7 +47,7 @@ export default async function StudentTakeExamPage({ params }: PageProps) {
           title="Unable to Load Examination Session"
           message={res.error || 'Could not initialize your examination session.'}
         />
-        <Link href={`/student/exams/${params.id}`}>
+        <Link href={`/student/exams/${id}`}>
           <Button size="sm" variant="outline">
             Return to Exam Instructions
           </Button>
@@ -55,5 +56,5 @@ export default async function StudentTakeExamPage({ params }: PageProps) {
     );
   }
 
-  return <ExamRunnerClient examId={params.id} session={res.session} />;
+  return <ExamRunnerClient examId={id} session={res.session} />;
 }

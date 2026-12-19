@@ -110,7 +110,10 @@ function toIso(v: Date | string | null | undefined): string {
 }
 
 export function makeStudentInstructorRef(studentId: string, instructorId: string): string {
-  const secret = process.env.BETTER_AUTH_SECRET || 'exitexam-internal-messaging-key';
+  const secret = process.env.BETTER_AUTH_SECRET?.trim();
+  if (!secret || secret.length < 32) {
+    throw new Error('BETTER_AUTH_SECRET is missing or too short.');
+  }
   const digest = createHmac('sha256', secret)
     .update(`student:${studentId}:inst:${instructorId}`)
     .digest('hex')

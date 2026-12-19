@@ -20,10 +20,11 @@ import {
 export const dynamic = 'force-dynamic';
 
 interface PageProps {
-  params: { attemptId: string };
+  params: Promise<{ attemptId: string }>;
 }
 
 export default async function StudentAttemptResultDetailPage({ params }: PageProps) {
+  const { attemptId } = await params;
   const { profile } = await requireAuth();
 
   if (profile.role !== 'student') {
@@ -45,7 +46,7 @@ export default async function StudentAttemptResultDetailPage({ params }: PagePro
 
   const { attempt, error } = await fetchAttemptDetailForStudent(
     profile.id,
-    params.attemptId
+    attemptId
   );
 
   if (!attempt || error) {

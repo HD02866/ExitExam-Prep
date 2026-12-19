@@ -45,14 +45,14 @@ export interface AuthActionResult {
   redirectTo?: string;
 }
 
-function getClientIpFromHeaders(): string | null {
+async function getClientIpFromHeaders(): Promise<string | null> {
   // Only trust forwarding headers when deployed behind an explicitly trusted reverse proxy
   // (e.g. Caddy / IIS / Nginx overwriting/appending peer IP on 127.0.0.1).
   if (process.env.AUTH_TRUST_PROXY !== 'true') {
     return null;
   }
   try {
-    const hdrs = headers();
+    const hdrs = await headers();
     const xRealIp = hdrs.get('x-real-ip')?.trim();
     if (xRealIp) {
       return xRealIp.slice(0, 64);
@@ -72,11 +72,11 @@ function getClientIpFromHeaders(): string | null {
   }
 }
 
-function getAppBaseUrlFromHeaders(): string {
+async function getAppBaseUrlFromHeaders(): Promise<string> {
   const configured = process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_APP_URL;
   if (configured) return configured;
   try {
-    const hdrs = headers();
+    const hdrs = await headers();
     const origin = hdrs.get('origin');
     if (origin) return origin;
   } catch {
@@ -126,7 +126,7 @@ export async function requestRegistrationOtp(formData: FormData): Promise<AuthAc
     email,
     fullName,
     username: rawUsername || undefined,
-    ipAddress: getClientIpFromHeaders(),
+    ipAddress: await getClientIpFromHeaders(),
   });
 }
 
@@ -193,7 +193,7 @@ export async function registerStudent(
   const newUserId = crypto.randomUUID();
   const rawRecoveryCode = generatePersonalRecoveryCode();
   const recoveryCodeHash = hashRecoveryCode(newUserId, rawRecoveryCode);
-  const ipAddress = getClientIpFromHeaders();
+  const ipAddress = await getClientIpFromHeaders();
 
   try {
     await mysqlDb.transaction(async (tx) => {
@@ -304,7 +304,7 @@ export async function registerStudent(
   try {
     const signInResult = await auth.api.signInEmail({
       body: { email, password },
-      headers: headers(),
+      headers: await headers(),
     });
     if (signInResult?.token) {
       return {
@@ -348,7 +348,7 @@ export async function loginUser(
       const email = normalizeEmail(rawIdentifier);
       const signInResult = await auth.api.signInEmail({
         body: { email, password },
-        headers: headers(),
+        headers: await headers(),
       });
       signedInUserId = signInResult?.user?.id ?? null;
     } else {
@@ -360,7 +360,7 @@ export async function loginUser(
           username: normalizeUsername(rawIdentifier),
           password,
         },
-        headers: headers(),
+        headers: await headers(),
       });
       signedInUserId = signInResult?.user?.id ?? null;
     }
@@ -430,8 +430,8 @@ export async function requestPasswordReset(
 
   return await issuePasswordResetChallenge({
     email,
-    ipAddress: getClientIpFromHeaders(),
-    appBaseUrl: getAppBaseUrlFromHeaders(),
+    ipAddress: await getClientIpFromHeaders(),
+    appBaseUrl: await getAppBaseUrlFromHeaders(),
   });
 }
 
@@ -491,7 +491,7 @@ export async function resetPasswordWithRecoveryCode(
     identifier,
     recoveryCode,
     newPassword: password,
-    ipAddress: getClientIpFromHeaders(),
+    ipAddress: await getClientIpFromHeaders(),
   });
 
   if (!res.success) {
@@ -789,7 +789,7 @@ export async function requestOwnEmailVerification(): Promise<AuthActionResult> {
     const { profile } = await requireAuth();
     return await issueExistingUserEmailVerificationOtp({
       userId: profile.id,
-      ipAddress: getClientIpFromHeaders(),
+      ipAddress: await getClientIpFromHeaders(),
     });
   } catch (err: unknown) {
     return {
