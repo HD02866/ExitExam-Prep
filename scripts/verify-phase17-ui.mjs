@@ -27,6 +27,7 @@ if (!rawUrl) {
 const dbUrlObj = new URL(rawUrl);
 dbUrlObj.pathname = `/${TARGET_DB}`;
 process.env.MYSQL_DATABASE_URL = dbUrlObj.toString();
+process.env.MYSQL_DATABASE = TARGET_DB;
 process.env.BETTER_AUTH_URL = BASE_URL;
 process.env.NEXT_PUBLIC_APP_URL = BASE_URL;
 process.env.BETTER_AUTH_TRUSTED_ORIGINS = BASE_URL;
@@ -182,6 +183,7 @@ const questionActions = require(path.join(tmpBuildDir, 'actions/questions'));
 const attemptActions = require(path.join(tmpBuildDir, 'actions/attempts'));
 
 let serverProc = null;
+let serverOutput = '';
 let conn = null;
 const createdUserIds = [];
 const createdDeptIds = [];
@@ -236,6 +238,13 @@ try {
       windowsHide: true,
     }
   );
+  serverProc.stdout.on('data', (chunk) => {
+    serverOutput = (serverOutput + chunk.toString()).slice(-20000);
+  });
+  serverProc.stderr.on('data', (chunk) => {
+    serverOutput = (serverOutput + chunk.toString()).slice(-20000);
+  });
+
   const ready = await waitForServer();
   assert(ready, `4. Production server started cleanly on ${BASE_URL}`);
 
@@ -277,6 +286,7 @@ try {
     password: pw,
     role: 'admin',
     extractSessionCookie,
+    onCreated: (id) => createdUserIds.push(id),
   });
   const inst = await seedTestUser({
     conn,
@@ -286,8 +296,8 @@ try {
     password: pw,
     role: 'instructor',
     extractSessionCookie,
+    onCreated: (id) => createdUserIds.push(id),
   });
-  createdUserIds.push(admin.id, inst.id);
 
   currentRequestCookie = admin.cookie;
   const deptCode = `P17D${String(tag).slice(-4)}`;
@@ -341,8 +351,8 @@ try {
     role: 'student',
     departmentId: deptRow.id,
     extractSessionCookie,
+    onCreated: (id) => createdUserIds.push(id),
   });
-  createdUserIds.push(student.id);
 
   // 7. Authenticated portal SSR smoke checks across Admin, Instructor, and Student pages
   const portalUrls = [
@@ -454,6 +464,10 @@ try {
     await conn.end();
   }
   await mysqlPool.end().catch(() => {});
+  if (serverOutput.trim()) {
+    console.error('\n========== TEMPORARY TEST SERVER LOG (LAST 20 KB) ==========');
+    console.error(serverOutput);
+  }
   if (serverProc && !serverProc.killed) serverProc.kill();
   fs.rmSync(tmpBuildDir, { recursive: true, force: true });
 }

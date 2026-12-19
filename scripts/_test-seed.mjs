@@ -17,6 +17,7 @@ export async function seedTestUser({
   status = 'active',
   username = null,
   extractSessionCookie,
+  onCreated,
 }) {
   const [[dbRow]] = await conn.query('SELECT DATABASE() AS db');
   if (dbRow?.db !== 'exitexam_migration_test') {
@@ -41,6 +42,9 @@ export async function seedTestUser({
     [userId, name, normalizedEmail, role, departmentId, status]
   );
 
+  // Register the synthetic ID immediately so failed sign-in cannot orphan it.
+  onCreated?.(userId);
+
   let cookie = null;
   if (status === 'active') {
     let res = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
@@ -57,7 +61,15 @@ export async function seedTestUser({
       });
     }
     if (res.status !== 200) {
-      throw new Error(`Seeded sign-in failed for ${normalizedEmail}: status=${res.status}`);
+      const errorBody = await res.json().catch(() => null);
+      const safeCode = typeof errorBody?.code === 'string' ? errorBody.code : 'unknown';
+      const safeMessage =
+        typeof errorBody?.message === 'string'
+          ? errorBody.message.slice(0, 500)
+          : 'No readable error message';
+      throw new Error(
+        `Seeded sign-in failed: status=${res.status}, code=${safeCode}, message=${safeMessage}`
+      );
     }
     cookie = extractSessionCookie(res);
   }
