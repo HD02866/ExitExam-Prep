@@ -1,0 +1,277 @@
+import Link from 'next/link';
+import { requireAuth } from '@/lib/auth-helpers';
+import { fetchAttemptDetailForStudent } from '@/lib/db/student-exams';
+import { Alert } from '@/components/ui/Alert';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import {
+  ArrowLeft,
+  Award,
+  BookOpen,
+  Calendar,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  PlayCircle,
+  ShieldAlert,
+  XCircle,
+} from 'lucide-react';
+
+export const dynamic = 'force-dynamic';
+
+interface PageProps {
+  params: { attemptId: string };
+}
+
+export default async function StudentAttemptResultDetailPage({ params }: PageProps) {
+  const { profile } = await requireAuth();
+
+  if (profile.role !== 'student') {
+    return (
+      <div className="max-w-xl mx-auto py-10 space-y-4">
+        <Alert
+          type="info"
+          title="Student Result View"
+          message="Only student accounts may view individual examination result pages."
+        />
+        <Link href={`/${profile.role}`}>
+          <Button size="sm" variant="outline">
+            Return to Dashboard
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
+  const { attempt, error } = await fetchAttemptDetailForStudent(
+    profile.id,
+    params.attemptId
+  );
+
+  if (!attempt || error) {
+    return (
+      <div className="max-w-xl mx-auto py-12 text-center space-y-4">
+        <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+          <ShieldAlert className="h-6 w-6" />
+        </div>
+        <h2 className="text-xl font-bold text-slate-900">Result Unavailable</h2>
+        <p className="text-sm text-slate-500 leading-relaxed">
+          {error || 'This examination result could not be found or belongs to another student.'}
+        </p>
+        <div className="pt-2">
+          <Link
+            href="/student/results"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] hover:text-[#1E40AF]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to My Results
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (attempt.status === 'in_progress') {
+    return (
+      <div className="max-w-xl mx-auto py-10 space-y-4">
+        <Alert
+          type="warning"
+          title="Examination Still In Progress"
+          message="This attempt has not been submitted yet. Complete or submit your active examination to view final marks."
+        />
+        <div className="flex gap-3">
+          <Link href={`/student/exams/${attempt.exam_id}/take`}>
+            <Button size="sm" variant="primary">
+              <PlayCircle className="h-4 w-4 mr-1.5" />
+              Resume Examination
+            </Button>
+          </Link>
+          <Link href="/student/results">
+            <Button size="sm" variant="outline">
+              Back to My Results
+            </Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const passed = attempt.passed === true && attempt.status !== 'terminated';
+  const isTerminated = attempt.status === 'terminated';
+  const unansweredCount = Math.max(0, attempt.total_questions - attempt.answered_count);
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-6">
+      <div className="flex items-center justify-between gap-4">
+        <Link
+          href="/student/results"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 transition-colors"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to My Results
+        </Link>
+        <Link
+          href="/student/exams"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] hover:text-[#1E40AF]"
+        >
+          <ClipboardCheck className="h-4 w-4" />
+          Browse Examinations
+        </Link>
+      </div>
+
+      {isTerminated && (
+        <Alert
+          type="error"
+          title="Examination Attempt Terminated (Three-Strike Integrity Policy)"
+          message={
+            attempt.termination_reason ||
+            'This attempt was permanently terminated after 3 integrity violations. You cannot resume this attempt; a new attempt is required if retakes remain under this examination limit.'
+          }
+        />
+      )}
+
+      {/* Outcome Banner */}
+      <div
+        className={`rounded-2xl p-6 sm:p-8 border shadow-xs ${
+          passed
+            ? 'bg-gradient-to-br from-emerald-900 to-slate-900 border-emerald-700 text-white'
+            : 'bg-gradient-to-br from-slate-900 to-rose-950 border-rose-800 text-white'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <Badge variant={passed ? 'success' : 'danger'} size="md">
+                {isTerminated ? 'TERMINATED' : passed ? 'PASSED' : 'DID NOT PASS'}
+              </Badge>
+              <Badge variant={attempt.status === 'expired' ? 'warning' : isTerminated ? 'danger' : 'info'}>
+                {isTerminated
+                  ? 'Terminated (Integrity Violation)'
+                  : attempt.status === 'expired'
+                    ? 'Auto-Submitted (Time Expired)'
+                    : attempt.integrity_status === 'auto_submitted'
+                      ? 'Auto-Submitted (Integrity Policy)'
+                      : 'Submitted'}
+              </Badge>
+              <Badge
+                variant={
+                  attempt.integrity_status === 'clean'
+                    ? 'success'
+                    : attempt.integrity_status === 'warned'
+                      ? 'warning'
+                      : 'danger'
+                }
+              >
+                Integrity: {attempt.integrity_status.replace('_', ' ')} ({attempt.violation_count}/3)
+              </Badge>
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight">{attempt.exam_title}</h1>
+            <p className="text-xs text-slate-300 mt-1 flex items-center gap-2">
+              {attempt.department_code && <span>{attempt.department_code}</span>}
+              {attempt.course_code && (
+                <span className="inline-flex items-center gap-1">
+                  <BookOpen className="h-3.5 w-3.5" />
+                  {attempt.course_code} — {attempt.course_title}
+                </span>
+              )}
+              <span>• Attempt #{attempt.attempt_number}</span>
+            </p>
+          </div>
+
+          <div className="text-left sm:text-right shrink-0">
+            <span className="text-xs uppercase tracking-wider text-slate-300 block">
+              {isTerminated ? 'Integrity Strikes' : 'Final Score'}
+            </span>
+            <span className="text-4xl font-extrabold tracking-tight">
+              {isTerminated
+                ? `${attempt.violation_count} / 3`
+                : attempt.percentage !== null
+                  ? `${attempt.percentage.toFixed(2)}%`
+                  : '—'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Metrics Breakdown */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <span className="text-xs text-slate-500">Marks Earned</span>
+          <div className="text-xl font-bold text-slate-900 mt-1">
+            {attempt.earned_marks ?? 0} / {attempt.max_marks ?? 0}
+          </div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <span className="text-xs text-slate-500">Passing Threshold</span>
+          <div className="text-xl font-bold text-slate-900 mt-1">
+            {attempt.passing_score}%
+          </div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <span className="text-xs text-slate-500">Questions Answered</span>
+          <div className="text-xl font-bold text-[#1D4ED8] mt-1">
+            {attempt.answered_count} / {attempt.total_questions}
+          </div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <span className="text-xs text-slate-500">Unanswered</span>
+          <div className="text-xl font-bold text-slate-700 mt-1">{unansweredCount}</div>
+        </div>
+      </div>
+
+      {/* Attempt Metadata */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-3 text-xs">
+        <h2 className="text-sm font-bold text-slate-900 mb-2 flex items-center gap-2">
+          <Award className="h-4 w-4 text-[#1D4ED8]" />
+          Attempt Summary &amp; Timestamps
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-600">
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-slate-500">
+              <Calendar className="h-3.5 w-3.5" /> Started At
+            </span>
+            <span className="font-medium text-slate-800">
+              {new Date(attempt.started_at).toLocaleString()}
+            </span>
+          </div>
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-slate-500">
+              <Clock className="h-3.5 w-3.5" /> {isTerminated ? 'Terminated At' : 'Completed At'}
+            </span>
+            <span className="font-medium text-slate-800">
+              {attempt.submitted_at
+                ? new Date(attempt.submitted_at).toLocaleString()
+                : '—'}
+            </span>
+          </div>
+        </div>
+
+        {isTerminated && (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 space-y-1">
+            <div className="font-semibold">Termination Reason Recorded for Review</div>
+            <p>{attempt.termination_reason || 'Three-strike integrity threshold reached (3/3).'}</p>
+            <div className="pt-1">
+              <Link
+                href={`/student/exams/${attempt.exam_id}`}
+                className="font-semibold underline text-rose-900"
+              >
+                Check examination retake availability &rarr;
+              </Link>
+            </div>
+          </div>
+        )}
+
+        <div className="pt-2 flex items-center gap-2 text-slate-500">
+          {passed ? (
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+          ) : (
+            <XCircle className="h-4 w-4 text-rose-500 shrink-0" />
+          )}
+          <span>
+            Answer keys and grading explanations are protected and not displayed on standard score reports.
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

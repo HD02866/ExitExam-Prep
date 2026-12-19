@@ -42,6 +42,7 @@ export const exams = mysqlTable(
     durationMinutes: int('duration_minutes').notNull(),
     totalQuestions: int('total_questions').default(0).notNull(),
     maxAttempts: int('max_attempts').default(1).notNull(),
+    allowUnlimitedAttempts: boolean('allow_unlimited_attempts').default(false).notNull(),
     passingScore: decimal('passing_score', { precision: 5, scale: 2 }).default('50.00').notNull(),
     status: mysqlEnum('status', ['draft', 'published', 'archived']).default('draft').notNull(),
     createdBy: varchar('created_by', { length: 36 })

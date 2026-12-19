@@ -3,4 +3,6 @@ export * from './auth';
 export * from './academic';
 export * from './audit';
 export * from './exams';
+export * from './attempts';
+export * from './messages';
 export * from './relations';

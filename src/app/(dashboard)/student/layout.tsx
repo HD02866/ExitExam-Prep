@@ -1,5 +1,4 @@
-import { redirect } from 'next/navigation';
-import { requireAuth } from '@/lib/auth-helpers';
+import { requireLayoutProfile } from '@/lib/auth-helpers';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 
 export default async function StudentLayout({
@@ -7,15 +6,8 @@ export default async function StudentLayout({
 }: {
   children: React.ReactNode;
 }) {
-  try {
-    const { profile } = await requireAuth();
-
-    if (profile.role !== 'student' && profile.role !== 'admin') {
-      redirect(`/${profile.role}`);
-    }
-
-    return <DashboardShell profile={profile}>{children}</DashboardShell>;
-  } catch {
-    redirect('/login?error=Authentication+required');
-  }
+  const profile = await requireLayoutProfile(['student', 'admin'], '/student');
+  // Omit internal database user ID and department UUID from client shell props
+  const safeShellProfile = { ...profile, id: '' };
+  return <DashboardShell profile={safeShellProfile}>{children}</DashboardShell>;
 }

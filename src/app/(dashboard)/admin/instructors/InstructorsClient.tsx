@@ -162,7 +162,7 @@ export function InstructorsClient({
             placeholder="Search instructor or department..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
           />
         </div>
 
@@ -171,7 +171,7 @@ export function InstructorsClient({
           <select
             value={departmentFilter}
             onChange={(e) => setDepartmentFilter(e.target.value)}
-            className="w-full sm:w-64 text-xs rounded-lg border border-slate-300 py-1.5 px-2.5 bg-white text-slate-700 focus:outline-none focus:border-emerald-500"
+            className="w-full sm:w-64 text-xs rounded-lg border border-slate-300 py-1.5 px-2.5 bg-white text-slate-700 focus:outline-none focus:border-[#1D4ED8]"
           >
             <option value="all">All Departments ({departments.length})</option>
             {departments.map((d) => (

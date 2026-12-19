@@ -1,9 +1,21 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
+import { randomUUID } from 'crypto';
+import { revalidatePath } from 'next/cache';
+import { and, eq } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import {
+  departments,
+  instructorDepartments,
+  profiles,
+} from '@/db/schema/mysql/academic';
 import { requireAdmin } from '@/lib/auth-helpers';
 import { logAdminActivity } from '@/lib/activity-logger';
-import { revalidatePath } from 'next/cache';
+import {
+  getDatabaseErrorMessage,
+  isDuplicateKeyError,
+  isForeignKeyMissingParentError,
+} from '@/lib/db/errors';
 
 export interface InstructorActionResult {
   success?: boolean;
@@ -21,16 +33,19 @@ export async function assignInstructorToDepartment(
       return { error: 'Both instructor and department are required.' };
     }
 
-    const supabase = await createClient();
+    const [profile] = await mysqlDb
+      .select({
+        id: profiles.id,
+        fullName: profiles.fullName,
+        email: profiles.email,
+        role: profiles.role,
+        accountStatus: profiles.accountStatus,
+      })
+      .from(profiles)
+      .where(eq(profiles.id, instructorId))
+      .limit(1);
 
-    // Verify instructor profile
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('full_name, email, role, account_status')
-      .eq('id', instructorId)
-      .single();
-
-    if (profileError || !profile) {
+    if (!profile) {
       return { error: 'Instructor profile not found.' };
     }
 
@@ -38,36 +53,48 @@ export async function assignInstructorToDepartment(
       return { error: 'Selected user is not an authorized faculty member or instructor.' };
     }
 
-    if (profile.account_status !== 'active') {
+    if (profile.accountStatus !== 'active') {
       return {
-        error: `Cannot assign instructor: Account is currently "${profile.account_status}".`,
+        error: `Cannot assign instructor: Account is currently "${profile.accountStatus}".`,
       };
     }
 
-    // Verify department exists
-    const { data: dept, error: deptError } = await supabase
-      .from('departments')
-      .select('name, code, is_active')
-      .eq('id', departmentId)
-      .single();
+    const [dept] = await mysqlDb
+      .select({
+        id: departments.id,
+        name: departments.name,
+        code: departments.code,
+        isActive: departments.isActive,
+      })
+      .from(departments)
+      .where(eq(departments.id, departmentId))
+      .limit(1);
 
-    if (deptError || !dept) {
+    if (!dept) {
       return { error: 'Academic department not found.' };
     }
 
-    const { error } = await supabase.from('instructor_departments').insert({
-      instructor_id: instructorId,
-      department_id: departmentId,
-    });
+    const [existingAssignment] = await mysqlDb
+      .select({ id: instructorDepartments.id })
+      .from(instructorDepartments)
+      .where(
+        and(
+          eq(instructorDepartments.instructorId, instructorId),
+          eq(instructorDepartments.departmentId, departmentId)
+        )
+      )
+      .limit(1);
 
-    if (error) {
-      if (error.code === '23505') {
-        return { error: `Instructor is already assigned to ${dept.name} (${dept.code}).` };
-      }
-      return { error: error.message };
+    if (existingAssignment) {
+      return { error: `Instructor is already assigned to ${dept.name} (${dept.code}).` };
     }
 
-    // Log admin activity
+    await mysqlDb.insert(instructorDepartments).values({
+      id: randomUUID(),
+      instructorId,
+      departmentId,
+    });
+
     await logAdminActivity({
       adminId: adminUser.id,
       adminEmail: adminProfile.email,
@@ -76,7 +103,7 @@ export async function assignInstructorToDepartment(
       entityType: 'instructor_assignment',
       entityId: `${instructorId}:${departmentId}`,
       details: {
-        instructorName: profile.full_name,
+        instructorName: profile.fullName,
         instructorEmail: profile.email,
         departmentName: dept.name,
         departmentCode: dept.code,
@@ -84,10 +111,24 @@ export async function assignInstructorToDepartment(
     });
 
     revalidatePath('/admin/instructors');
+    revalidatePath('/admin/departments');
     revalidatePath('/admin');
+    revalidatePath('/instructor');
+    revalidatePath('/instructor/departments');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isDuplicateKeyError(err)) {
+      return { error: 'Instructor is already assigned to this department.' };
+    }
+    if (isForeignKeyMissingParentError(err)) {
+      return { error: 'Instructor or department record was not found.' };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
@@ -98,25 +139,32 @@ export async function removeInstructorFromDepartment(
   try {
     const { user: adminUser, profile: adminProfile } = await requireAdmin();
 
-    const supabase = await createClient();
-
-    // Fetch details for logging
-    const [{ data: instructor }, { data: dept }] = await Promise.all([
-      supabase.from('profiles').select('full_name, email').eq('id', instructorId).single(),
-      supabase.from('departments').select('name, code').eq('id', departmentId).single(),
-    ]);
-
-    const { error } = await supabase
-      .from('instructor_departments')
-      .delete()
-      .eq('instructor_id', instructorId)
-      .eq('department_id', departmentId);
-
-    if (error) {
-      return { error: error.message };
+    if (!instructorId || !departmentId) {
+      return { error: 'Both instructor and department are required.' };
     }
 
-    // Log admin activity
+    const [[instructor], [dept]] = await Promise.all([
+      mysqlDb
+        .select({ fullName: profiles.fullName, email: profiles.email })
+        .from(profiles)
+        .where(eq(profiles.id, instructorId))
+        .limit(1),
+      mysqlDb
+        .select({ name: departments.name, code: departments.code })
+        .from(departments)
+        .where(eq(departments.id, departmentId))
+        .limit(1),
+    ]);
+
+    await mysqlDb
+      .delete(instructorDepartments)
+      .where(
+        and(
+          eq(instructorDepartments.instructorId, instructorId),
+          eq(instructorDepartments.departmentId, departmentId)
+        )
+      );
+
     await logAdminActivity({
       adminId: adminUser.id,
       adminEmail: adminProfile.email,
@@ -125,7 +173,7 @@ export async function removeInstructorFromDepartment(
       entityType: 'instructor_assignment',
       entityId: `${instructorId}:${departmentId}`,
       details: {
-        instructorName: instructor?.full_name,
+        instructorName: instructor?.fullName,
         instructorEmail: instructor?.email,
         departmentName: dept?.name,
         departmentCode: dept?.code,
@@ -133,9 +181,17 @@ export async function removeInstructorFromDepartment(
     });
 
     revalidatePath('/admin/instructors');
+    revalidatePath('/admin/departments');
     revalidatePath('/admin');
+    revalidatePath('/instructor');
+    revalidatePath('/instructor/departments');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }

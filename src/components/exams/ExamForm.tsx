@@ -46,8 +46,19 @@ export function ExamForm({
   const [durationMinutes, setDurationMinutes] = useState<number>(
     initialData?.duration_minutes || 60
   );
+  const [attemptPolicyMode, setAttemptPolicyMode] = useState<
+    'one_time' | 'limited' | 'unlimited'
+  >(
+    initialData?.allow_unlimited_attempts
+      ? 'unlimited'
+      : (initialData?.max_attempts ?? 1) > 1
+        ? 'limited'
+        : 'one_time'
+  );
   const [maxAttempts, setMaxAttempts] = useState<number>(
-    initialData?.max_attempts || 1
+    initialData?.max_attempts && initialData.max_attempts > 1
+      ? initialData.max_attempts
+      : 2
   );
   const [passingScore, setPassingScore] = useState<number>(
     initialData?.passing_score || 50
@@ -93,6 +104,12 @@ export function ExamForm({
       return;
     }
 
+    if (attemptPolicyMode === 'limited' && (!Number.isInteger(maxAttempts) || maxAttempts < 2 || maxAttempts > 1000)) {
+      setFormError('For limited attempts, please specify an integer between 2 and 1000.');
+      setIsLoading(false);
+      return;
+    }
+
     const formData = new FormData();
     formData.append('title', title.trim());
     formData.append('description', description.trim());
@@ -101,7 +118,18 @@ export function ExamForm({
     if (selectedCourse) formData.append('courseId', selectedCourse);
     formData.append('examYear', String(examYear));
     formData.append('durationMinutes', String(durationMinutes));
-    formData.append('maxAttempts', String(maxAttempts));
+    formData.append(
+      'allowUnlimitedAttempts',
+      attemptPolicyMode === 'unlimited' ? 'true' : 'false'
+    );
+    formData.append(
+      'maxAttempts',
+      attemptPolicyMode === 'one_time'
+        ? '1'
+        : attemptPolicyMode === 'unlimited'
+          ? '1'
+          : String(maxAttempts)
+    );
     formData.append('passingScore', String(passingScore));
 
     let result;
@@ -177,7 +205,7 @@ export function ExamForm({
           </label>
           <textarea
             rows={3}
-            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-100"
             placeholder="Outline covered topics, target student cohort, or exam guidelines..."
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -216,11 +244,11 @@ export function ExamForm({
                 }}
                 className={`flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border text-sm font-medium transition-all ${
                   examType === 'exit_exam'
-                    ? 'border-emerald-500 bg-emerald-50/50 text-emerald-800 ring-2 ring-emerald-100'
+                    ? 'border-[#1D4ED8] bg-blue-50/70 text-[#142B4D] ring-2 ring-blue-100'
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <Award className="h-4 w-4 text-emerald-600" />
+                <Award className="h-4 w-4 text-[#1D4ED8]" />
                 Exit Exam
               </button>
 
@@ -229,11 +257,11 @@ export function ExamForm({
                 onClick={() => setExamType('course_exam')}
                 className={`flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border text-sm font-medium transition-all ${
                   examType === 'course_exam'
-                    ? 'border-emerald-500 bg-emerald-50/50 text-emerald-800 ring-2 ring-emerald-100'
+                    ? 'border-[#1D4ED8] bg-blue-50/70 text-[#142B4D] ring-2 ring-blue-100'
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <BookOpen className="h-4 w-4 text-emerald-600" />
+                <BookOpen className="h-4 w-4 text-[#1D4ED8]" />
                 Course Exam
               </button>
             </div>
@@ -283,7 +311,7 @@ export function ExamForm({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
           <Input
             label="Examination Year"
             type="number"
@@ -307,17 +335,6 @@ export function ExamForm({
           />
 
           <Input
-            label="Maximum Attempts"
-            type="number"
-            min={1}
-            max={10}
-            required
-            value={maxAttempts}
-            onChange={(e) => setMaxAttempts(parseInt(e.target.value, 10))}
-            helperText="Attempts per student"
-          />
-
-          <Input
             label="Passing Score (%)"
             type="number"
             step="0.5"
@@ -328,6 +345,78 @@ export function ExamForm({
             onChange={(e) => setPassingScore(parseFloat(e.target.value))}
             helperText="e.g. 50% or 60%"
           />
+        </div>
+
+        <div className="pt-3 border-t border-slate-100 space-y-3">
+          <div>
+            <label className="block text-sm font-medium text-slate-700">
+              Maximum Attempts Policy <span className="text-rose-500">*</span>
+            </label>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Control whether students take this examination once, a fixed number of attempts, or unlimited sequential retakes.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {(
+              [
+                {
+                  id: 'one_time',
+                  title: 'One-Time (1 Attempt)',
+                  desc: 'Single attempt only unless a staff retake authorization is granted.',
+                },
+                {
+                  id: 'limited',
+                  title: 'Limited Attempts',
+                  desc: 'Set a specific finite attempt count (2, 3, 4, 5, or custom).',
+                },
+                {
+                  id: 'unlimited',
+                  title: 'Unlimited Attempts',
+                  desc: 'Students can retake sequentially once a previous attempt ends.',
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setAttemptPolicyMode(opt.id);
+                  if (opt.id === 'limited' && maxAttempts < 2) {
+                    setMaxAttempts(2);
+                  }
+                }}
+                className={`text-left p-3.5 rounded-xl border transition-all ${
+                  attemptPolicyMode === opt.id
+                    ? 'border-[#1D4ED8] bg-blue-50/70 ring-2 ring-blue-100'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <span className="block text-xs font-bold text-slate-900">{opt.title}</span>
+                <span className="block text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  {opt.desc}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {attemptPolicyMode === 'limited' && (
+            <div className="max-w-xs pt-1">
+              <Input
+                label="Configured Maximum Attempts"
+                type="number"
+                min={2}
+                max={1000}
+                required
+                value={maxAttempts}
+                onChange={(e) => {
+                  const val = parseInt(e.target.value, 10);
+                  setMaxAttempts(Number.isNaN(val) ? 2 : val);
+                }}
+                helperText="Valid integer between 2 and 1000 (terminations count toward limit)"
+              />
+            </div>
+          )}
         </div>
       </div>
 

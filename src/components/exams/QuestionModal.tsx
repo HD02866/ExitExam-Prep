@@ -144,7 +144,7 @@ export function QuestionModal({
           <textarea
             rows={3}
             required
-            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-100"
             placeholder="State the problem or multiple-choice question clearly..."
             value={questionText}
             onChange={(e) => setQuestionText(e.target.value)}
@@ -173,7 +173,7 @@ export function QuestionModal({
             </label>
             <input
               type="text"
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-100"
               placeholder="Rationale or educational explanation for review..."
               value={explanation}
               onChange={(e) => setExplanation(e.target.value)}

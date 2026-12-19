@@ -31,7 +31,23 @@ export function LoginForm() {
       setErrorMessage(result.error);
       setIsLoading(false);
     } else if (result.redirectTo) {
-      const destination = redirectPath || result.redirectTo;
+      let safeRedirect: string | null = null;
+      if (
+        redirectPath &&
+        redirectPath.startsWith('/') &&
+        !redirectPath.startsWith('//') &&
+        !redirectPath.startsWith('/\\')
+      ) {
+        try {
+          const parsed = new URL(redirectPath, 'http://localhost');
+          if (parsed.origin === 'http://localhost') {
+            safeRedirect = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+          }
+        } catch {
+          safeRedirect = null;
+        }
+      }
+      const destination = safeRedirect || result.redirectTo;
       router.push(destination);
       router.refresh();
     }
@@ -56,11 +72,11 @@ export function LoginForm() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <Input
-          label="Email Address"
-          name="email"
-          type="email"
-          autoComplete="email"
-          placeholder="your.email@university.edu"
+          label="Email Address or Username"
+          name="identifier"
+          type="text"
+          autoComplete="username"
+          placeholder="your.email@university.edu or username"
           required
         />
 
@@ -76,7 +92,7 @@ export function LoginForm() {
         <div className="flex items-center justify-between text-xs pt-1">
           <Link
             href="/reset-password"
-            className="font-medium text-emerald-600 hover:text-emerald-700 transition-colors"
+            className="font-medium text-[#1D4ED8] hover:text-[#1E40AF] transition-colors"
           >
             Forgot your password?
           </Link>
@@ -98,7 +114,7 @@ export function LoginForm() {
         <span>Are you a university student without an account? </span>
         <Link
           href="/register"
-          className="font-semibold text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1"
+          className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1"
         >
           Register here <ArrowRight className="h-3 w-3" />
         </Link>

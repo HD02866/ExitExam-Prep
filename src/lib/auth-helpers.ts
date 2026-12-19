@@ -1,31 +1,84 @@
-import { createClient } from '@/lib/supabase/server';
-import type { Profile } from '@/types/database.types';
+import * as React from 'react';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { eq } from 'drizzle-orm';
+import { auth } from '@/lib/auth';
+import { mysqlDb } from '@/db/mysql';
+import { user as authUserTable } from '@/db/schema/mysql/auth';
+import { profiles } from '@/db/schema/mysql/academic';
+import type { Profile, UserRole } from '@/types/database.types';
 
-export async function getCurrentUser() {
-  const supabase = await createClient();
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (error || !user) {
-    return null;
-  }
-  return user;
+function mapProfileRow(row: typeof profiles.$inferSelect): Profile {
+  return {
+    id: row.id,
+    full_name: row.fullName,
+    email: row.email,
+    role: row.role,
+    department_id: row.departmentId ?? null,
+    account_status: row.accountStatus,
+    created_at: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+    updated_at: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
+  };
 }
 
-export async function getCurrentProfile(): Promise<Profile | null> {
+const requestCache: typeof React.cache =
+  typeof React.cache === 'function' ? React.cache : ((fn) => fn) as typeof React.cache;
+
+export const getCurrentSession = requestCache(async () => {
+  const sessionData = await auth.api.getSession({
+    headers: headers(),
+  });
+  return sessionData ?? null;
+});
+
+export async function getCurrentUser() {
+  const sessionData = await getCurrentSession();
+  return sessionData?.user ?? null;
+}
+
+export const getCurrentProfile = requestCache(async (): Promise<Profile | null> => {
   const user = await getCurrentUser();
   if (!user) return null;
 
-  const supabase = await createClient();
-  const { data: profile, error } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', user.id)
-    .single();
+  const [row] = await mysqlDb
+    .select()
+    .from(profiles)
+    .where(eq(profiles.id, user.id))
+    .limit(1);
 
-  if (error || !profile) return null;
-  return profile;
+  if (!row) return null;
+  return mapProfileRow(row);
+});
+
+export async function getCurrentUserAuthFlags(userId: string): Promise<{
+  emailVerified: boolean;
+  mustChangePassword: boolean;
+  username: string | null;
+} | null> {
+  const [row] = await mysqlDb
+    .select({
+      emailVerified: authUserTable.emailVerified,
+      mustChangePassword: authUserTable.mustChangePassword,
+      username: authUserTable.username,
+    })
+    .from(authUserTable)
+    .where(eq(authUserTable.id, userId))
+    .limit(1);
+
+  if (!row) return null;
+  return {
+    emailVerified: Boolean(row.emailVerified),
+    mustChangePassword: Boolean(row.mustChangePassword),
+    username: row.username ?? null,
+  };
 }
 
-export async function requireAuth(): Promise<{ user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>; profile: Profile }> {
+export async function requireAuth(options?: {
+  allowPendingPasswordChange?: boolean;
+}): Promise<{
+  user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+  profile: Profile;
+}> {
   const user = await getCurrentUser();
   if (!user) {
     throw new Error('Unauthorized: Authentication required.');
@@ -40,10 +93,22 @@ export async function requireAuth(): Promise<{ user: NonNullable<Awaited<ReturnT
     throw new Error(`Forbidden: Account is ${profile.account_status}.`);
   }
 
+  if (!options?.allowPendingPasswordChange) {
+    const flags = await getCurrentUserAuthFlags(user.id);
+    if (flags?.mustChangePassword) {
+      throw new Error(
+        'Password change required: You must change your temporary password before continuing.'
+      );
+    }
+  }
+
   return { user, profile };
 }
 
-export async function requireAdmin(): Promise<{ user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>; profile: Profile }> {
+export async function requireAdmin(): Promise<{
+  user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+  profile: Profile;
+}> {
   const { user, profile } = await requireAuth();
 
   if (profile.role !== 'admin') {
@@ -53,7 +118,10 @@ export async function requireAdmin(): Promise<{ user: NonNullable<Awaited<Return
   return { user, profile };
 }
 
-export async function requireInstructor(): Promise<{ user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>; profile: Profile }> {
+export async function requireInstructor(): Promise<{
+  user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+  profile: Profile;
+}> {
   const { user, profile } = await requireAuth();
 
   if (profile.role !== 'instructor' && profile.role !== 'admin') {
@@ -61,4 +129,50 @@ export async function requireInstructor(): Promise<{ user: NonNullable<Awaited<R
   }
 
   return { user, profile };
+}
+
+export async function requireStudent(): Promise<{
+  user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+  profile: Profile;
+}> {
+  const { user, profile } = await requireAuth();
+
+  if (profile.role !== 'student' && profile.role !== 'admin') {
+    throw new Error('Forbidden: Student access required.');
+  }
+
+  return { user, profile };
+}
+
+/**
+ * Shared server-layout authorization guard.
+ * Verifies live Better Auth session, active profile status, and allowed roles.
+ */
+export async function requireLayoutProfile(
+  allowedRoles: UserRole[],
+  currentPath: string
+): Promise<Profile> {
+  const profile = await getCurrentProfile();
+  if (!profile) {
+    redirect(`/login?redirect=${encodeURIComponent(currentPath)}`);
+  }
+
+  if (profile.account_status !== 'active') {
+    redirect(
+      `/login?error=${encodeURIComponent(
+        `Your account status is "${profile.account_status}". Please contact an administrator.`
+      )}`
+    );
+  }
+
+  if (!allowedRoles.includes(profile.role)) {
+    redirect(`/${profile.role}`);
+  }
+
+  const flags = await getCurrentUserAuthFlags(profile.id);
+  if (flags?.mustChangePassword && currentPath !== '/change-password') {
+    redirect('/change-password?required=1');
+  }
+
+  return profile;
 }

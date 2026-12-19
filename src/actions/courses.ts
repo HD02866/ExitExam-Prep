@@ -1,9 +1,19 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
+import { randomUUID } from 'crypto';
+import { revalidatePath } from 'next/cache';
+import { and, count, eq, ne, sql } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { courses, departments } from '@/db/schema/mysql/academic';
+import { exams } from '@/db/schema/mysql/exams';
 import { requireAdmin } from '@/lib/auth-helpers';
 import { logAdminActivity } from '@/lib/activity-logger';
-import { revalidatePath } from 'next/cache';
+import {
+  getDatabaseErrorMessage,
+  isDuplicateKeyError,
+  isForeignKeyDeleteRestrictedError,
+  isForeignKeyMissingParentError,
+} from '@/lib/db/errors';
 
 export interface CourseActionResult {
   success?: boolean;
@@ -26,26 +36,35 @@ export async function createCourse(
       return { error: 'Course code, title, and department are required.' };
     }
 
-    const supabase = await createClient();
+    if (code.length > 50) {
+      return { error: 'Course code must be 50 characters or fewer.' };
+    }
 
-    // Verify department exists
-    const { data: dept, error: deptError } = await supabase
-      .from('departments')
-      .select('id, name, code')
-      .eq('id', departmentId)
-      .single();
+    if (title.length > 255) {
+      return { error: 'Course title must be 255 characters or fewer.' };
+    }
 
-    if (deptError || !dept) {
+    const [dept] = await mysqlDb
+      .select({ id: departments.id, name: departments.name, code: departments.code })
+      .from(departments)
+      .where(eq(departments.id, departmentId))
+      .limit(1);
+
+    if (!dept) {
       return { error: 'Selected academic department does not exist.' };
     }
 
-    // Check duplicate code within department (case-insensitive)
-    const { data: existingCourse } = await supabase
-      .from('courses')
-      .select('id, code')
-      .eq('department_id', departmentId)
-      .ilike('code', code)
-      .maybeSingle();
+    // Check duplicate code within the target department (case-insensitive)
+    const [existingCourse] = await mysqlDb
+      .select({ id: courses.id })
+      .from(courses)
+      .where(
+        and(
+          eq(courses.departmentId, departmentId),
+          sql`LOWER(${courses.code}) = ${code.toLowerCase()}`
+        )
+      )
+      .limit(1);
 
     if (existingCourse) {
       return {
@@ -53,33 +72,23 @@ export async function createCourse(
       };
     }
 
-    const { data: newCourse, error } = await supabase
-      .from('courses')
-      .insert({
-        code,
-        title,
-        description,
-        department_id: departmentId,
-        is_active: true,
-      })
-      .select('id')
-      .single();
+    const newCourseId = randomUUID();
+    await mysqlDb.insert(courses).values({
+      id: newCourseId,
+      code,
+      title,
+      description,
+      departmentId,
+      isActive: true,
+    });
 
-    if (error) {
-      if (error.code === '23505') {
-        return { error: `Course code "${code}" already exists in this department.` };
-      }
-      return { error: error.message };
-    }
-
-    // Log admin activity
     await logAdminActivity({
       adminId: adminUser.id,
       adminEmail: adminProfile.email,
       adminName: adminProfile.full_name,
       actionType: 'course_create',
       entityType: 'course',
-      entityId: newCourse?.id,
+      entityId: newCourseId,
       details: {
         code,
         title,
@@ -90,10 +99,27 @@ export async function createCourse(
     });
 
     revalidatePath('/admin/courses');
+    revalidatePath('/admin/departments');
     revalidatePath('/admin');
+    revalidatePath('/instructor');
+    revalidatePath('/instructor/departments');
+    revalidatePath('/student');
+    revalidatePath('/student/departments');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isDuplicateKeyError(err)) {
+      const code = formData.get('code')?.toString().trim().toUpperCase() || '';
+      return { error: `Course code "${code}" already exists in this department.` };
+    }
+    if (isForeignKeyMissingParentError(err)) {
+      return { error: 'Selected academic department does not exist.' };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
@@ -115,27 +141,52 @@ export async function updateCourse(
       return { error: 'Course code, title, and department are required.' };
     }
 
-    const supabase = await createClient();
+    if (code.length > 50) {
+      return { error: 'Course code must be 50 characters or fewer.' };
+    }
 
-    // Verify department exists
-    const { data: dept, error: deptError } = await supabase
-      .from('departments')
-      .select('id, name, code')
-      .eq('id', departmentId)
-      .single();
+    if (title.length > 255) {
+      return { error: 'Course title must be 255 characters or fewer.' };
+    }
 
-    if (deptError || !dept) {
+    const [previousCourse] = await mysqlDb
+      .select({
+        id: courses.id,
+        code: courses.code,
+        title: courses.title,
+        departmentId: courses.departmentId,
+        isActive: courses.isActive,
+      })
+      .from(courses)
+      .where(eq(courses.id, id))
+      .limit(1);
+
+    if (!previousCourse) {
+      return { error: 'Course not found.' };
+    }
+
+    const [dept] = await mysqlDb
+      .select({ id: departments.id, name: departments.name, code: departments.code })
+      .from(departments)
+      .where(eq(departments.id, departmentId))
+      .limit(1);
+
+    if (!dept) {
       return { error: 'Selected academic department does not exist.' };
     }
 
-    // Check duplicate code within department excluding current course
-    const { data: existingCourse } = await supabase
-      .from('courses')
-      .select('id, code')
-      .eq('department_id', departmentId)
-      .ilike('code', code)
-      .neq('id', id)
-      .maybeSingle();
+    // Check duplicate code within target department excluding current course
+    const [existingCourse] = await mysqlDb
+      .select({ id: courses.id })
+      .from(courses)
+      .where(
+        and(
+          eq(courses.departmentId, departmentId),
+          sql`LOWER(${courses.code}) = ${code.toLowerCase()}`,
+          ne(courses.id, id)
+        )
+      )
+      .limit(1);
 
     if (existingCourse) {
       return {
@@ -143,31 +194,17 @@ export async function updateCourse(
       };
     }
 
-    const { data: previousCourse } = await supabase
-      .from('courses')
-      .select('*')
-      .eq('id', id)
-      .single();
-
-    const { error } = await supabase
-      .from('courses')
-      .update({
+    await mysqlDb
+      .update(courses)
+      .set({
         code,
         title,
         description,
-        department_id: departmentId,
-        is_active: isActive,
+        departmentId,
+        isActive,
       })
-      .eq('id', id);
+      .where(eq(courses.id, id));
 
-    if (error) {
-      if (error.code === '23505') {
-        return { error: `Course code "${code}" already exists in this department.` };
-      }
-      return { error: error.message };
-    }
-
-    // Log admin activity
     await logAdminActivity({
       adminId: adminUser.id,
       adminEmail: adminProfile.email,
@@ -176,18 +213,44 @@ export async function updateCourse(
       entityType: 'course',
       entityId: id,
       details: {
-        previous: previousCourse
-          ? { code: previousCourse.code, title: previousCourse.title, departmentId: previousCourse.department_id, is_active: previousCourse.is_active }
-          : null,
-        updated: { code, title, departmentId, departmentCode: dept.code, is_active: isActive },
+        previous: {
+          code: previousCourse.code,
+          title: previousCourse.title,
+          departmentId: previousCourse.departmentId,
+          is_active: previousCourse.isActive,
+        },
+        updated: {
+          code,
+          title,
+          departmentId,
+          departmentCode: dept.code,
+          is_active: isActive,
+        },
       },
     });
 
     revalidatePath('/admin/courses');
+    revalidatePath('/admin/departments');
     revalidatePath('/admin');
+    revalidatePath('/instructor');
+    revalidatePath('/instructor/departments');
+    revalidatePath('/student');
+    revalidatePath('/student/departments');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isDuplicateKeyError(err)) {
+      const code = formData.get('code')?.toString().trim().toUpperCase() || '';
+      return { error: `Course code "${code}" already exists in this department.` };
+    }
+    if (isForeignKeyMissingParentError(err)) {
+      return { error: 'Selected academic department does not exist.' };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
@@ -197,26 +260,24 @@ export async function toggleCourseStatus(
 ): Promise<CourseActionResult> {
   try {
     const { user: adminUser, profile: adminProfile } = await requireAdmin();
-    const supabase = await createClient();
+
+    const [course] = await mysqlDb
+      .select({ id: courses.id, code: courses.code, title: courses.title })
+      .from(courses)
+      .where(eq(courses.id, id))
+      .limit(1);
+
+    if (!course) {
+      return { error: 'Course not found.' };
+    }
 
     const newStatus = !currentStatus;
 
-    const { data: course } = await supabase
-      .from('courses')
-      .select('code, title, department:departments(code)')
-      .eq('id', id)
-      .single();
+    await mysqlDb
+      .update(courses)
+      .set({ isActive: newStatus })
+      .where(eq(courses.id, id));
 
-    const { error } = await supabase
-      .from('courses')
-      .update({ is_active: newStatus })
-      .eq('id', id);
-
-    if (error) {
-      return { error: error.message };
-    }
-
-    // Log admin activity
     await logAdminActivity({
       adminId: adminUser.id,
       adminEmail: adminProfile.email,
@@ -225,8 +286,8 @@ export async function toggleCourseStatus(
       entityType: 'course',
       entityId: id,
       details: {
-        courseCode: course?.code,
-        courseTitle: course?.title,
+        courseCode: course.code,
+        courseTitle: course.title,
         previousStatus: currentStatus,
         newStatus,
       },
@@ -234,49 +295,54 @@ export async function toggleCourseStatus(
 
     revalidatePath('/admin/courses');
     revalidatePath('/admin');
+    revalidatePath('/instructor');
+    revalidatePath('/instructor/departments');
+    revalidatePath('/student');
+    revalidatePath('/student/departments');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
 export async function deleteCourse(id: string): Promise<CourseActionResult> {
   try {
     const { user: adminUser, profile: adminProfile } = await requireAdmin();
-    const supabase = await createClient();
 
-    const { data: course, error: fetchError } = await supabase
-      .from('courses')
-      .select('code, title, department_id, department:departments(name)')
-      .eq('id', id)
-      .single();
+    const [course] = await mysqlDb
+      .select({
+        id: courses.id,
+        code: courses.code,
+        title: courses.title,
+        departmentId: courses.departmentId,
+      })
+      .from(courses)
+      .where(eq(courses.id, id))
+      .limit(1);
 
-    if (fetchError || !course) {
+    if (!course) {
       return { error: 'Course not found.' };
     }
 
     // Dependency check: Examinations referencing this course
-    const { count: examCount } = await supabase
-      .from('exams')
-      .select('*', { count: 'exact', head: true })
-      .eq('course_id', id);
+    const [{ total: examCount }] = await mysqlDb
+      .select({ total: count() })
+      .from(exams)
+      .where(eq(exams.courseId, id));
 
-    if (examCount && examCount > 0) {
+    if (Number(examCount) > 0) {
       return {
         error: `Cannot delete course: ${examCount} examination(s) reference this course. Please delete or reassign the examinations first.`,
       };
     }
 
-    const { error } = await supabase
-      .from('courses')
-      .delete()
-      .eq('id', id);
+    await mysqlDb.delete(courses).where(eq(courses.id, id));
 
-    if (error) {
-      return { error: error.message };
-    }
-
-    // Log admin activity
     await logAdminActivity({
       adminId: adminUser.id,
       adminEmail: adminProfile.email,
@@ -287,14 +353,30 @@ export async function deleteCourse(id: string): Promise<CourseActionResult> {
       details: {
         courseCode: course.code,
         courseTitle: course.title,
-        departmentId: course.department_id,
+        departmentId: course.departmentId,
       },
     });
 
     revalidatePath('/admin/courses');
+    revalidatePath('/admin/departments');
     revalidatePath('/admin');
+    revalidatePath('/instructor');
+    revalidatePath('/instructor/departments');
+    revalidatePath('/student');
+    revalidatePath('/student/departments');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isForeignKeyDeleteRestrictedError(err)) {
+      return {
+        error:
+          'Cannot delete course: one or more examinations reference this course. Please delete or reassign the examinations first.',
+      };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }

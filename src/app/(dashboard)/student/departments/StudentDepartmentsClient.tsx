@@ -94,7 +94,7 @@ export function StudentDepartmentsClient({
             placeholder="Search by department or course..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
           />
         </div>
         <span className="text-xs text-slate-500 font-medium">
@@ -111,7 +111,7 @@ export function StudentDepartmentsClient({
               <div
                 key={dept.id}
                 className={`bg-white rounded-2xl border shadow-xs overflow-hidden transition-all ${
-                  isSelected ? 'border-emerald-500 ring-2 ring-emerald-100' : 'border-slate-200'
+                  isSelected ? 'border-[#1D4ED8] ring-2 ring-blue-100' : 'border-slate-200'
                 }`}
               >
                 {/* Department Header */}
@@ -124,8 +124,8 @@ export function StudentDepartmentsClient({
                       <div className="flex items-center gap-2">
                         <h2 className="text-base font-bold text-slate-900">{dept.name}</h2>
                         {isSelected && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
-                            <Star className="h-3 w-3 fill-emerald-600" /> Selected
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-100 text-[#1D4ED8] text-xs font-semibold">
+                            <Star className="h-3 w-3 fill-[#1D4ED8]" /> Selected
                           </span>
                         )}
                       </div>
@@ -137,8 +137,8 @@ export function StudentDepartmentsClient({
 
                   <div className="flex items-center gap-3">
                     {isSelected ? (
-                      <Button variant="outline" size="sm" disabled className="bg-emerald-50 text-emerald-800 border-emerald-200">
-                        <Check className="h-4 w-4 mr-1 text-emerald-600" /> Your Department
+                      <Button variant="outline" size="sm" disabled className="bg-blue-50 text-[#1D4ED8] border-blue-200">
+                        <Check className="h-4 w-4 mr-1 text-[#1D4ED8]" /> Your Department
                       </Button>
                     ) : (
                       <Button

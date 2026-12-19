@@ -1,35 +1,51 @@
-import { createClient } from '@/lib/supabase/server';
+import { asc, count } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { courses, departments, instructorDepartments } from '@/db/schema/mysql/academic';
 import { requireAdmin } from '@/lib/auth-helpers';
+import { mapDepartmentRow } from '@/lib/db/mappers';
 import { DepartmentsClient } from './DepartmentsClient';
-import type { Department } from '@/types/database.types';
+
+export const dynamic = 'force-dynamic';
 
 export default async function AdminDepartmentsPage() {
   await requireAdmin();
-  const supabase = await createClient();
 
-  const [{ data: departments }, { data: courses }, { data: assignments }] = await Promise.all([
-    supabase.from('departments').select('*').order('name'),
-    supabase.from('courses').select('department_id'),
-    supabase.from('instructor_departments').select('department_id'),
+  const [deptRows, courseAggRows, assignmentAggRows] = await Promise.all([
+    mysqlDb.select().from(departments).orderBy(asc(departments.name)),
+    mysqlDb
+      .select({
+        departmentId: courses.departmentId,
+        total: count(),
+      })
+      .from(courses)
+      .groupBy(courses.departmentId),
+    mysqlDb
+      .select({
+        departmentId: instructorDepartments.departmentId,
+        total: count(),
+      })
+      .from(instructorDepartments)
+      .groupBy(instructorDepartments.departmentId),
   ]);
 
-  // Aggregate course and instructor counts
   const courseCounts: Record<string, number> = {};
-  courses?.forEach((c: { department_id: string }) => {
-    courseCounts[c.department_id] = (courseCounts[c.department_id] || 0) + 1;
-  });
+  for (const row of courseAggRows) {
+    courseCounts[row.departmentId] = Number(row.total);
+  }
 
   const instructorCounts: Record<string, number> = {};
-  assignments?.forEach((a: { department_id: string }) => {
-    instructorCounts[a.department_id] = (instructorCounts[a.department_id] || 0) + 1;
-  });
+  for (const row of assignmentAggRows) {
+    instructorCounts[row.departmentId] = Number(row.total);
+  }
 
-  const deptList = (departments || []) as Department[];
-  const deptsWithCounts = deptList.map((d) => ({
-    ...d,
-    courseCount: courseCounts[d.id] || 0,
-    instructorCount: instructorCounts[d.id] || 0,
-  }));
+  const deptsWithCounts = deptRows.map((row) => {
+    const mapped = mapDepartmentRow(row);
+    return {
+      ...mapped,
+      courseCount: courseCounts[mapped.id] || 0,
+      instructorCount: instructorCounts[mapped.id] || 0,
+    };
+  });
 
   return <DepartmentsClient initialDepartments={deptsWithCounts} />;
 }

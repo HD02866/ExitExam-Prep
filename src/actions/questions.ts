@@ -1,10 +1,25 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
+import { randomUUID } from 'crypto';
+import { revalidatePath } from 'next/cache';
+import { and, count, desc, eq } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { examAttempts, studentAnswers } from '@/db/schema/mysql/attempts';
+import { exams, questionOptions, questions } from '@/db/schema/mysql/exams';
 import { requireInstructor } from '@/lib/auth-helpers';
 import { logAdminActivity } from '@/lib/activity-logger';
-import { revalidatePath } from 'next/cache';
-import type { OptionKey } from '@/types/database.types';
+import {
+  getDatabaseErrorMessage,
+  isCheckConstraintViolationError,
+  isDuplicateKeyError,
+  isForeignKeyDeleteRestrictedError,
+  isForeignKeyMissingParentError,
+} from '@/lib/db/errors';
+import {
+  fetchQuestionsWithOptionsForExam,
+  verifyDepartmentAuthorization,
+} from '@/lib/db/exams';
+import type { OptionKey, QuestionWithOptions } from '@/types/database.types';
 
 export interface QuestionOptionInput {
   id?: string;
@@ -26,72 +41,71 @@ export interface QuestionActionResult {
   questionId?: string;
 }
 
-/**
- * Helper: verify exam exists and user is authorized to manage its department.
- */
+export interface QuestionListResult {
+  questions: QuestionWithOptions[];
+  error?: string;
+}
+
+const VALID_OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
+
 async function verifyExamAuthorization(userId: string, userRole: string, examId: string) {
-  const supabase = await createClient();
+  const [exam] = await mysqlDb
+    .select({
+      id: exams.id,
+      title: exams.title,
+      departmentId: exams.departmentId,
+      status: exams.status,
+    })
+    .from(exams)
+    .where(eq(exams.id, examId))
+    .limit(1);
 
-  const { data: exam, error } = await supabase
-    .from('exams')
-    .select('id, title, department_id, status')
-    .eq('id', examId)
-    .single();
-
-  if (error || !exam) {
+  if (!exam) {
     throw new Error('Examination not found.');
   }
 
-  if (userRole === 'admin') {
-    return exam;
-  }
-
-  if (userRole !== 'instructor') {
-    throw new Error('Forbidden: Instructor or Admin permissions required.');
-  }
-
-  const { data: assignment } = await supabase
-    .from('instructor_departments')
-    .select('id')
-    .eq('instructor_id', userId)
-    .eq('department_id', exam.department_id)
-    .maybeSingle();
-
-  if (!assignment) {
-    throw new Error('Unauthorized: You are not authorized to manage questions for this department.');
+  const isAuthorized = await verifyDepartmentAuthorization(userId, userRole, exam.departmentId);
+  if (!isAuthorized) {
+    throw new Error(
+      userRole === 'instructor'
+        ? 'Unauthorized: You are not authorized to manage questions for this department.'
+        : 'Forbidden: Instructor or Admin permissions required.'
+    );
   }
 
   return exam;
 }
 
-/**
- * Validate question inputs: text, points, 4 options (A, B, C, D), exactly 1 correct answer.
- */
 function validateQuestionData(data: QuestionInput): string | null {
-  if (!data.questionText || data.questionText.trim().length === 0) {
+  if (!data || !data.questionText || data.questionText.trim().length === 0) {
     return 'Question text is required.';
   }
 
-  if (isNaN(data.points) || data.points <= 0) {
-    return 'Question points must be a positive number greater than 0.';
+  const pointsNum = Number(data.points);
+  if (!Number.isFinite(pointsNum) || pointsNum <= 0 || pointsNum > 999.99) {
+    return 'Question points must be a positive number greater than 0 (up to 999.99).';
   }
 
   if (!Array.isArray(data.options) || data.options.length !== 4) {
     return 'Each question must have exactly four answer options (Options A, B, C, and D).';
   }
 
-  const validKeys: OptionKey[] = ['A', 'B', 'C', 'D'];
   const presentKeys = new Set(data.options.map((o) => o.optionKey));
-
-  for (const k of validKeys) {
+  for (const k of VALID_OPTION_KEYS) {
     if (!presentKeys.has(k)) {
       return `Answer option ${k} is missing.`;
     }
   }
 
   for (const opt of data.options) {
+    if (!VALID_OPTION_KEYS.includes(opt.optionKey)) {
+      return `Invalid option key "${String(opt.optionKey)}".`;
+    }
     if (!opt.optionText || opt.optionText.trim().length === 0) {
       return `Answer text for Option ${opt.optionKey} cannot be empty.`;
+    }
+    if (typeof opt.isCorrect !== 'boolean') {
+      return `Correct-answer flag for Option ${opt.optionKey} must be a boolean.`;
     }
   }
 
@@ -107,7 +121,39 @@ function validateQuestionData(data: QuestionInput): string | null {
 }
 
 /**
- * Create a question with 4 answer options.
+ * Check whether an examination already has any student attempts.
+ */
+async function hasExamAttempts(examId: string): Promise<boolean> {
+  const [attempt] = await mysqlDb
+    .select({ id: examAttempts.id })
+    .from(examAttempts)
+    .where(eq(examAttempts.examId, examId))
+    .limit(1);
+  return Boolean(attempt);
+}
+
+/**
+ * Retrieve ordered questions and options for an authorized examination.
+ */
+export async function getQuestionsByExam(examId: string): Promise<QuestionListResult> {
+  try {
+    const { user, profile } = await requireInstructor();
+    await verifyExamAuthorization(user.id, profile.role, examId);
+    const list = await fetchQuestionsWithOptionsForExam(examId);
+    return { questions: list };
+  } catch (err: unknown) {
+    return {
+      questions: [],
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'Failed to load questions.'
+      ),
+    };
+  }
+}
+
+/**
+ * Create a question with 4 answer options atomically inside a MySQL transaction.
  */
 export async function createQuestion(
   examId: string,
@@ -122,54 +168,58 @@ export async function createQuestion(
       return { error: validationError };
     }
 
-    const supabase = await createClient();
+    if (await hasExamAttempts(examId)) {
+      return {
+        error: 'Cannot add questions to an examination that already has student attempts.',
+      };
+    }
 
-    // Determine the next question order
-    const { data: existingQuestions } = await supabase
-      .from('questions')
-      .select('question_order')
-      .eq('exam_id', examId)
-      .order('question_order', { ascending: false })
-      .limit(1);
+    const orderedOptions = [...data.options].sort(
+      (a, b) => VALID_OPTION_KEYS.indexOf(a.optionKey) - VALID_OPTION_KEYS.indexOf(b.optionKey)
+    );
 
-    const nextOrder = existingQuestions && existingQuestions.length > 0
-      ? existingQuestions[0].question_order + 1
-      : 1;
+    const newQuestionId = randomUUID();
+    let assignedOrder = 1;
 
-    // Insert Question record
-    const { data: newQuestion, error: qError } = await supabase
-      .from('questions')
-      .insert({
-        exam_id: examId,
-        question_text: data.questionText.trim(),
-        points: data.points,
+    await mysqlDb.transaction(async (tx) => {
+      const [latestQuestion] = await tx
+        .select({ questionOrder: questions.questionOrder })
+        .from(questions)
+        .where(eq(questions.examId, examId))
+        .orderBy(desc(questions.questionOrder))
+        .limit(1);
+
+      assignedOrder = latestQuestion ? Number(latestQuestion.questionOrder) + 1 : 1;
+
+      await tx.insert(questions).values({
+        id: newQuestionId,
+        examId,
+        questionText: data.questionText.trim(),
+        points: Number(data.points).toFixed(2),
         explanation: data.explanation?.trim() || null,
-        question_order: nextOrder,
-      })
-      .select('id')
-      .single();
+        questionOrder: assignedOrder,
+      });
 
-    if (qError || !newQuestion) {
-      return { error: qError?.message || 'Failed to create question.' };
-    }
+      await tx.insert(questionOptions).values(
+        orderedOptions.map((opt) => ({
+          id: randomUUID(),
+          questionId: newQuestionId,
+          optionKey: opt.optionKey,
+          optionText: opt.optionText.trim(),
+          isCorrect: opt.isCorrect,
+        }))
+      );
 
-    // Insert 4 Question Options
-    const optionsToInsert = data.options.map((opt) => ({
-      question_id: newQuestion.id,
-      option_key: opt.optionKey,
-      option_text: opt.optionText.trim(),
-      is_correct: opt.isCorrect,
-    }));
+      const [{ total }] = await tx
+        .select({ total: count() })
+        .from(questions)
+        .where(eq(questions.examId, examId));
 
-    const { error: optError } = await supabase
-      .from('question_options')
-      .insert(optionsToInsert);
-
-    if (optError) {
-      // Rollback question if options fail
-      await supabase.from('questions').delete().eq('id', newQuestion.id);
-      return { error: `Failed to save options: ${optError.message}` };
-    }
+      await tx
+        .update(exams)
+        .set({ totalQuestions: Number(total) })
+        .where(eq(exams.id, examId));
+    });
 
     if (profile.role === 'admin') {
       await logAdminActivity({
@@ -178,26 +228,51 @@ export async function createQuestion(
         adminName: profile.full_name,
         actionType: 'question_create',
         entityType: 'question',
-        entityId: newQuestion.id,
+        entityId: newQuestionId,
         details: {
           examId,
           examTitle: exam.title,
-          points: data.points,
-          order: nextOrder,
+          points: Number(data.points),
+          order: assignedOrder,
         },
       });
     }
 
     revalidatePath(`/admin/exams/${examId}`);
     revalidatePath(`/instructor/exams/${examId}`);
-    return { success: true, questionId: newQuestion.id };
+    revalidatePath('/admin/exams');
+    revalidatePath('/instructor/exams');
+    return { success: true, questionId: newQuestionId };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isDuplicateKeyError(err)) {
+      return {
+        error:
+          'Option keys must be unique (A, B, C, D) and only one option may be marked as correct.',
+      };
+    }
+    if (isForeignKeyMissingParentError(err)) {
+      return { error: 'Examination record not found.' };
+    }
+    if (isCheckConstraintViolationError(err)) {
+      return { error: 'Question values violated database integrity constraints.' };
+    }
+    if (isForeignKeyDeleteRestrictedError(err)) {
+      return {
+        error:
+          'Cannot modify this question because student examination answers reference it.',
+      };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
 /**
- * Update an existing question and its 4 options.
+ * Update an existing question and its 4 options atomically inside a MySQL transaction.
  */
 export async function updateQuestion(
   questionId: string,
@@ -205,64 +280,71 @@ export async function updateQuestion(
 ): Promise<QuestionActionResult> {
   try {
     const { user, profile } = await requireInstructor();
-    const supabase = await createClient();
 
-    // Fetch question to verify exam relationship
-    const { data: existingQ, error: fetchQError } = await supabase
-      .from('questions')
-      .select('id, exam_id')
-      .eq('id', questionId)
-      .single();
+    const [existingQ] = await mysqlDb
+      .select({ id: questions.id, examId: questions.examId })
+      .from(questions)
+      .where(eq(questions.id, questionId))
+      .limit(1);
 
-    if (fetchQError || !existingQ) {
+    if (!existingQ) {
       return { error: 'Question not found.' };
     }
 
-    const exam = await verifyExamAuthorization(user.id, profile.role, existingQ.exam_id);
+    const exam = await verifyExamAuthorization(user.id, profile.role, existingQ.examId);
 
     const validationError = validateQuestionData(data);
     if (validationError) {
       return { error: validationError };
     }
 
-    // Update question metadata
-    const { error: updateQError } = await supabase
-      .from('questions')
-      .update({
-        question_text: data.questionText.trim(),
-        points: data.points,
-        explanation: data.explanation?.trim() || null,
-      })
-      .eq('id', questionId);
+    const orderedOptions = [...data.options].sort(
+      (a, b) => VALID_OPTION_KEYS.indexOf(a.optionKey) - VALID_OPTION_KEYS.indexOf(b.optionKey)
+    );
 
-    if (updateQError) {
-      return { error: updateQError.message };
+    // Protect active or already-attempted exams from question/option mutations
+    const [existingAnswerRef] = await mysqlDb
+      .select({ id: studentAnswers.id })
+      .from(studentAnswers)
+      .where(eq(studentAnswers.questionId, questionId))
+      .limit(1);
+
+    if (existingAnswerRef) {
+      return {
+        error:
+          'Cannot modify this question because students have already recorded answers for it.',
+      };
     }
 
-    // Delete existing options and insert updated options to maintain clean state & constraints
-    const { error: deleteOptError } = await supabase
-      .from('question_options')
-      .delete()
-      .eq('question_id', questionId);
-
-    if (deleteOptError) {
-      return { error: deleteOptError.message };
+    if (await hasExamAttempts(existingQ.examId)) {
+      return {
+        error:
+          'Cannot modify questions on an examination that already has student attempts.',
+      };
     }
 
-    const optionsToInsert = data.options.map((opt) => ({
-      question_id: questionId,
-      option_key: opt.optionKey,
-      option_text: opt.optionText.trim(),
-      is_correct: opt.isCorrect,
-    }));
+    await mysqlDb.transaction(async (tx) => {
+      await tx
+        .update(questions)
+        .set({
+          questionText: data.questionText.trim(),
+          points: Number(data.points).toFixed(2),
+          explanation: data.explanation?.trim() || null,
+        })
+        .where(eq(questions.id, questionId));
 
-    const { error: insertOptError } = await supabase
-      .from('question_options')
-      .insert(optionsToInsert);
+      await tx.delete(questionOptions).where(eq(questionOptions.questionId, questionId));
 
-    if (insertOptError) {
-      return { error: insertOptError.message };
-    }
+      await tx.insert(questionOptions).values(
+        orderedOptions.map((opt) => ({
+          id: randomUUID(),
+          questionId,
+          optionKey: opt.optionKey,
+          optionText: opt.optionText.trim(),
+          isCorrect: opt.isCorrect,
+        }))
+      );
+    });
 
     if (profile.role === 'admin') {
       await logAdminActivity({
@@ -273,49 +355,80 @@ export async function updateQuestion(
         entityType: 'question',
         entityId: questionId,
         details: {
-          examId: existingQ.exam_id,
+          examId: existingQ.examId,
           examTitle: exam.title,
-          points: data.points,
+          points: Number(data.points),
         },
       });
     }
 
-    revalidatePath(`/admin/exams/${existingQ.exam_id}`);
-    revalidatePath(`/instructor/exams/${existingQ.exam_id}`);
+    revalidatePath(`/admin/exams/${existingQ.examId}`);
+    revalidatePath(`/instructor/exams/${existingQ.examId}`);
     return { success: true, questionId };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isDuplicateKeyError(err)) {
+      return {
+        error:
+          'Option keys must be unique (A, B, C, D) and only one option may be marked as correct.',
+      };
+    }
+    if (isCheckConstraintViolationError(err)) {
+      return { error: 'Question values violated database integrity constraints.' };
+    }
+    if (isForeignKeyDeleteRestrictedError(err)) {
+      return {
+        error:
+          'Cannot modify this question because student examination answers reference it.',
+      };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
 /**
- * Delete a question.
+ * Delete a question atomically and recalculate the parent exam's total_questions count.
  */
 export async function deleteQuestion(questionId: string): Promise<QuestionActionResult> {
   try {
     const { user, profile } = await requireInstructor();
-    const supabase = await createClient();
 
-    const { data: existingQ, error: fetchError } = await supabase
-      .from('questions')
-      .select('id, exam_id')
-      .eq('id', questionId)
-      .single();
+    const [existingQ] = await mysqlDb
+      .select({ id: questions.id, examId: questions.examId })
+      .from(questions)
+      .where(eq(questions.id, questionId))
+      .limit(1);
 
-    if (fetchError || !existingQ) {
+    if (!existingQ) {
       return { error: 'Question not found.' };
     }
 
-    const exam = await verifyExamAuthorization(user.id, profile.role, existingQ.exam_id);
+    const exam = await verifyExamAuthorization(user.id, profile.role, existingQ.examId);
 
-    const { error: deleteError } = await supabase
-      .from('questions')
-      .delete()
-      .eq('id', questionId);
-
-    if (deleteError) {
-      return { error: deleteError.message };
+    if (await hasExamAttempts(existingQ.examId)) {
+      return {
+        error:
+          'Cannot delete questions from an examination that already has student attempts.',
+      };
     }
+
+    await mysqlDb.transaction(async (tx) => {
+      await tx.delete(questions).where(eq(questions.id, questionId));
+
+      const [{ total }] = await tx
+        .select({ total: count() })
+        .from(questions)
+        .where(eq(questions.examId, existingQ.examId));
+
+      await tx
+        .update(exams)
+        .set({ totalQuestions: Number(total) })
+        .where(eq(exams.id, existingQ.examId));
+    });
 
     if (profile.role === 'admin') {
       await logAdminActivity({
@@ -326,22 +439,35 @@ export async function deleteQuestion(questionId: string): Promise<QuestionAction
         entityType: 'question',
         entityId: questionId,
         details: {
-          examId: existingQ.exam_id,
+          examId: existingQ.examId,
           examTitle: exam.title,
         },
       });
     }
 
-    revalidatePath(`/admin/exams/${existingQ.exam_id}`);
-    revalidatePath(`/instructor/exams/${existingQ.exam_id}`);
+    revalidatePath(`/admin/exams/${existingQ.examId}`);
+    revalidatePath(`/instructor/exams/${existingQ.examId}`);
+    revalidatePath('/admin/exams');
+    revalidatePath('/instructor/exams');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isForeignKeyDeleteRestrictedError(err)) {
+      return {
+        error:
+          'Cannot delete this question because student examination answers reference it.',
+      };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
 /**
- * Reorder questions within an examination.
+ * Reorder questions within an examination inside a MySQL transaction.
  */
 export async function reorderQuestions(
   examId: string,
@@ -351,23 +477,52 @@ export async function reorderQuestions(
     const { user, profile } = await requireInstructor();
     await verifyExamAuthorization(user.id, profile.role, examId);
 
-    const supabase = await createClient();
+    if (await hasExamAttempts(examId)) {
+      return {
+        error:
+          'Cannot reorder questions on an examination that already has student attempts.',
+      };
+    }
 
-    // Update each question's order in parallel
-    const updatePromises = orderedQuestionIds.map((id, index) =>
-      supabase
-        .from('questions')
-        .update({ question_order: index + 1 })
-        .eq('id', id)
-        .eq('exam_id', examId)
-    );
+    if (!Array.isArray(orderedQuestionIds) || orderedQuestionIds.length === 0) {
+      return { error: 'Ordered question IDs list cannot be empty.' };
+    }
 
-    await Promise.all(updatePromises);
+    const uniqueIds = new Set(orderedQuestionIds);
+    if (uniqueIds.size !== orderedQuestionIds.length) {
+      return { error: 'Duplicate question IDs cannot be supplied for reordering.' };
+    }
+
+    const examQuestionRows = await mysqlDb
+      .select({ id: questions.id })
+      .from(questions)
+      .where(eq(questions.examId, examId));
+
+    const validIdSet = new Set(examQuestionRows.map((q) => q.id));
+    for (const qId of orderedQuestionIds) {
+      if (!validIdSet.has(qId)) {
+        return { error: 'All reordered questions must belong to the target examination.' };
+      }
+    }
+
+    await mysqlDb.transaction(async (tx) => {
+      for (let index = 0; index < orderedQuestionIds.length; index++) {
+        await tx
+          .update(questions)
+          .set({ questionOrder: index + 1 })
+          .where(and(eq(questions.id, orderedQuestionIds[index]), eq(questions.examId, examId)));
+      }
+    });
 
     revalidatePath(`/admin/exams/${examId}`);
     revalidatePath(`/instructor/exams/${examId}`);
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }

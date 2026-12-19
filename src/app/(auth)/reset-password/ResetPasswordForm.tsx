@@ -3,70 +3,280 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { requestPasswordReset } from '@/actions/auth';
+import {
+  requestPasswordReset,
+  resetPasswordWithRecoveryCode,
+  resetPasswordWithToken,
+} from '@/actions/auth';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { Alert } from '@/components/ui/Alert';
-import { Mail, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 
-export function ResetPasswordForm() {
+interface ResetPasswordFormProps {
+  emailDeliveryConfigured: boolean;
+}
+
+type ResetMode = 'recovery_code' | 'email_request' | 'email_confirm';
+
+export function ResetPasswordForm({ emailDeliveryConfigured }: ResetPasswordFormProps) {
   const searchParams = useSearchParams();
-  const wasSent = searchParams.get('sent') === 'true';
+  const initialToken = searchParams.get('token') || '';
+  const initialEmail = searchParams.get('email') || '';
 
+  const [mode, setMode] = useState<ResetMode>(initialToken ? 'email_confirm' : 'recovery_code');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSubmitted, setIsSubmitted] = useState(wasSent);
+  const [requestNotice, setRequestNotice] = useState<string | null>(null);
+  const [resetSuccessMessage, setResetSuccessMessage] = useState<string | null>(null);
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  // Recovery code fields
+  const [identifier, setIdentifier] = useState(initialEmail);
+  const [recoveryCode, setRecoveryCode] = useState('');
+
+  // Email reset fields
+  const [email, setEmail] = useState(initialEmail);
+  const [token, setToken] = useState(initialToken);
+
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  async function handleRecoveryCodeReset(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setIsLoading(true);
     setErrorMessage(null);
 
-    const formData = new FormData(e.currentTarget);
+    if (password !== confirmPassword) {
+      setErrorMessage('Password confirmation does not match.');
+      setIsLoading(false);
+      return;
+    }
+
+    const formData = new FormData();
+    formData.set('identifier', identifier);
+    formData.set('recoveryCode', recoveryCode);
+    formData.set('password', password);
+    formData.set('confirmPassword', confirmPassword);
+
+    const res = await resetPasswordWithRecoveryCode(null, formData);
+    setIsLoading(false);
+
+    if (res.error) {
+      setErrorMessage(res.error);
+      return;
+    }
+
+    setResetSuccessMessage(
+      res.message ||
+        'Your password has been reset using your personal recovery code and all existing sessions have been signed out.'
+    );
+  }
+
+  async function handleRequestResetEmail(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setIsLoading(true);
+    setErrorMessage(null);
+    setRequestNotice(null);
+
+    const formData = new FormData();
+    formData.set('email', email);
     const result = await requestPasswordReset(null, formData);
 
     setIsLoading(false);
     if (result.error) {
       setErrorMessage(result.error);
     } else {
-      setIsSubmitted(true);
+      setRequestNotice(
+        result.message ||
+          'If an active account exists with that email address, password reset instructions have been sent.'
+      );
     }
+  }
+
+  async function handleConfirmEmailToken(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setIsLoading(true);
+    setErrorMessage(null);
+
+    if (password !== confirmPassword) {
+      setErrorMessage('Password confirmation does not match.');
+      setIsLoading(false);
+      return;
+    }
+
+    const formData = new FormData();
+    formData.set('email', email);
+    formData.set('token', token);
+    formData.set('password', password);
+    formData.set('confirmPassword', confirmPassword);
+
+    const result = await resetPasswordWithToken(null, formData);
+    setIsLoading(false);
+
+    if (result.error) {
+      setErrorMessage(result.error);
+      return;
+    }
+
+    setResetSuccessMessage(
+      result.message ||
+        'Your password has been updated and existing sessions have been signed out.'
+    );
   }
 
   return (
     <div className="bg-white py-8 px-6 shadow-sm border border-slate-200 rounded-2xl sm:px-10">
-      <div className="mb-6">
-        <h2 className="text-xl font-bold text-slate-900">Reset Password</h2>
+      <div className="mb-5">
+        <h2 className="text-xl font-bold text-slate-900">
+          {mode === 'recovery_code'
+            ? 'Recover Account with Recovery Code'
+            : mode === 'email_request'
+              ? 'Reset Password via Email'
+              : 'Choose a New Password'}
+        </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Enter your university email address and we will send you a password recovery link
+          {mode === 'recovery_code'
+            ? 'Enter your email or username and single-use personal recovery code'
+            : mode === 'email_request'
+              ? 'Request a password reset link if your institution has transactional email enabled'
+              : 'Enter the single-use reset token from your email and choose a new password'}
         </p>
       </div>
 
-      {isSubmitted ? (
-        <div className="space-y-4">
-          <Alert
-            type="success"
-            title="Recovery Email Sent"
-            message="If an account exists with that email address, you will receive password reset instructions shortly. Please check your inbox and spam folders."
-          />
-          <Link
-            href="/login"
-            className="block text-center text-sm font-semibold text-emerald-600 hover:text-emerald-700 pt-2"
+      {!resetSuccessMessage && (
+        <div className="mb-5 grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('recovery_code');
+              setErrorMessage(null);
+            }}
+            className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors ${
+              mode === 'recovery_code'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
           >
-            Return to Sign In
+            <ShieldCheck className="h-3.5 w-3.5 text-[#1D4ED8]" />
+            Recovery Code
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode(initialToken ? 'email_confirm' : 'email_request');
+              setErrorMessage(null);
+            }}
+            className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors ${
+              mode !== 'recovery_code'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Mail className="h-3.5 w-3.5 text-blue-600" />
+            Email Link
+          </button>
+        </div>
+      )}
+
+      {resetSuccessMessage ? (
+        <div className="space-y-4">
+          <Alert type="success" title="Password Updated" message={resetSuccessMessage} />
+          <Link
+            href="/login?message=Password+reset+complete.+Please+sign+in."
+            className="inline-flex items-center justify-center w-full gap-2 rounded-xl bg-[#1D4ED8] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1E40AF] shadow-xs transition-colors"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Sign In With New Password
           </Link>
         </div>
-      ) : (
+      ) : mode === 'recovery_code' ? (
         <>
-          {errorMessage && (
-            <Alert type="error" message={errorMessage} className="mb-6" />
+          {errorMessage && <Alert type="error" message={errorMessage} className="mb-5" />}
+
+          <form onSubmit={handleRecoveryCodeReset} className="space-y-4">
+            <Input
+              label="Registered Email Address or Username"
+              name="identifier"
+              type="text"
+              autoComplete="username"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="student@example.com or samuel.bekele"
+              required
+            />
+
+            <Input
+              label="Personal Recovery Code"
+              name="recoveryCode"
+              type="text"
+              value={recoveryCode}
+              onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+              placeholder="XXXX-XXXX-XXXX-XXXX"
+              helperText="Single-use 16-character recovery code saved during registration or profile setup"
+              required
+            />
+
+            <Input
+              label="New Password"
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="At least 6 characters"
+              required
+            />
+
+            <Input
+              label="Confirm New Password"
+              name="confirmPassword"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter your new password"
+              required
+            />
+
+            <Button
+              type="submit"
+              variant="primary"
+              className="w-full mt-2"
+              size="lg"
+              isLoading={isLoading}
+            >
+              <KeyRound className="h-4 w-4 mr-2" />
+              Reset Password with Recovery Code
+            </Button>
+          </form>
+
+          <p className="mt-4 text-[11px] text-slate-500 text-center">
+            Lost your recovery code? Contact a university administrator for an assisted temporary password reset.
+          </p>
+        </>
+      ) : mode === 'email_request' ? (
+        <>
+          {!emailDeliveryConfigured && (
+            <Alert
+              type="info"
+              title="Email Delivery Not Configured"
+              message="Automated reset emails are unavailable in this environment. Use the Recovery Code tab above or request an administrator-issued temporary password."
+              className="mb-5"
+            />
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {requestNotice && (
+            <Alert type="success" title="Reset Request Received" message={requestNotice} className="mb-5" />
+          )}
+          {errorMessage && <Alert type="error" message={errorMessage} className="mb-5" />}
+
+          <form onSubmit={handleRequestResetEmail} className="space-y-4">
             <Input
               label="Account Email Address"
               name="email"
               type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               placeholder="user@university.edu"
               required
             />
@@ -79,20 +289,105 @@ export function ResetPasswordForm() {
               isLoading={isLoading}
             >
               <Mail className="h-4 w-4 mr-2" />
-              Send Recovery Link
+              Send Password Reset Email
             </Button>
           </form>
 
-          <div className="mt-8 border-t border-slate-100 pt-6 text-center text-xs text-slate-600">
-            <Link
-              href="/login"
-              className="font-semibold text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1"
+          <div className="mt-5 text-center">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('email_confirm');
+                setErrorMessage(null);
+              }}
+              className="text-xs font-semibold text-[#1D4ED8] hover:underline"
             >
-              <ArrowLeft className="h-3 w-3" /> Back to Sign In
-            </Link>
+              Already have an email reset token? Enter it here
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          {errorMessage && <Alert type="error" message={errorMessage} className="mb-5" />}
+
+          <form onSubmit={handleConfirmEmailToken} className="space-y-4">
+            <Input
+              label="Account Email Address"
+              name="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="user@university.edu"
+              required
+            />
+
+            <Input
+              label="Single-Use Reset Token"
+              name="token"
+              type="text"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="Paste the token from your reset email"
+              required
+            />
+
+            <Input
+              label="New Password"
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="At least 6 characters"
+              required
+            />
+
+            <Input
+              label="Confirm New Password"
+              name="confirmPassword"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter your new password"
+              required
+            />
+
+            <Button
+              type="submit"
+              variant="primary"
+              className="w-full mt-2"
+              size="lg"
+              isLoading={isLoading}
+            >
+              <KeyRound className="h-4 w-4 mr-2" />
+              Confirm Password Reset
+            </Button>
+          </form>
+
+          <div className="mt-5 text-center">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('email_request');
+                setErrorMessage(null);
+              }}
+              className="text-xs font-semibold text-[#1D4ED8] hover:underline"
+            >
+              Need a new reset email? Request one
+            </button>
           </div>
         </>
       )}
+
+      <div className="mt-8 border-t border-slate-100 pt-6 text-center text-xs text-slate-600">
+        <Link
+          href="/login"
+          className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1"
+        >
+          <ArrowLeft className="h-3 w-3" /> Back to Sign In
+        </Link>
+      </div>
     </div>
   );
 }

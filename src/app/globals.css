@@ -3,14 +3,285 @@
 @tailwind utilities;
 
 :root {
+  --academic-primary: #1d4ed8;
+  --academic-primary-hover: #1e40af;
+  --academic-navy: #142b4d;
+  --academic-accent: #3b82f6;
+  --academic-surface: #ffffff;
+  --academic-bg: #f8fafc;
+  --academic-subtle: #f1f5f9;
+  --academic-border: #e2e8f0;
+  --academic-text-primary: #0f172a;
+  --academic-text-body: #334155;
+  --academic-text-muted: #64748b;
+  --academic-focus: #1d4ed8;
+  --academic-success: #15803d;
+  --academic-warning: #b45309;
+  --academic-danger: #be123c;
   --foreground-rgb: 15, 23, 42;
   --background-start-rgb: 248, 250, 252;
   --background-end-rgb: 255, 255, 255;
 }
 
 body {
-  color: rgb(var(--foreground-rgb));
-  background: #f8fafc;
+  color: var(--academic-text-primary);
+  background: var(--academic-bg);
   min-height: 100vh;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Institutional elevation & blur utilities */
+@layer utilities {
+  .shadow-xs {
+    box-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+  }
+  .backdrop-blur-xs {
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+  }
+}
+
+.hero-surface {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 60%, #f1f5f9 100%);
+}
+
+/* Accessible WCAG 2.2 AA keyboard focus indicators */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--academic-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Intentional Deep-Navy Night Theme synchronized across portals & Exam Room */
+.portal-dark {
+  --academic-surface: #111c30;
+  --academic-bg: #0b1220;
+  --academic-subtle: #18253d;
+  --academic-border: #26354d;
+  --academic-text-primary: #f1f5f9;
+  --academic-text-body: #cbd5e1;
+  --academic-text-muted: #94a3b8;
+  --academic-focus: #60a5fa;
+  background-color: #0b1220;
+  color: #f1f5f9;
+}
+
+.portal-dark aside,
+.portal-dark header {
+  background-color: #111c30 !important;
+  border-color: #26354d !important;
+}
+
+.portal-dark footer {
+  background-color: #0f172a !important;
+  border-color: #26354d !important;
+}
+
+.portal-dark .hero-surface {
+  background: linear-gradient(180deg, #111c30 0%, #0b1220 100%) !important;
+}
+
+.portal-dark .bg-white,
+.portal-dark .bg-white\/95,
+.portal-dark .bg-white\/80,
+.portal-dark .bg-white\/50 {
+  background-color: #111c30 !important;
+}
+
+.portal-dark .bg-\[\#F8FAFC\] {
+  background-color: #0b1220 !important;
+}
+
+.portal-dark .bg-slate-50,
+.portal-dark .bg-slate-50\/40,
+.portal-dark .bg-slate-50\/50,
+.portal-dark .bg-slate-50\/60,
+.portal-dark .bg-slate-50\/70,
+.portal-dark .bg-slate-50\/75,
+.portal-dark .bg-slate-50\/80,
+.portal-dark .bg-slate-50\/90 {
+  background-color: #18253d !important;
+}
+
+.portal-dark .bg-slate-100,
+.portal-dark .bg-slate-200 {
+  background-color: #1e2d47 !important;
+}
+
+.portal-dark .border-slate-200,
+.portal-dark .border-slate-200\/60,
+.portal-dark .border-slate-200\/70,
+.portal-dark .border-slate-200\/80,
+.portal-dark .border-slate-300,
+.portal-dark .border-slate-100 {
+  border-color: #26354d !important;
+}
+
+.portal-dark .text-slate-900,
+.portal-dark .text-slate-800,
+.portal-dark .text-\[\#142B4D\] {
+  color: #f1f5f9 !important;
+}
+
+.portal-dark .text-slate-700,
+.portal-dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+.portal-dark .text-slate-500,
+.portal-dark .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+/* Primary blue accents in Night theme */
+.portal-dark .bg-blue-50,
+.portal-dark .bg-blue-50\/50,
+.portal-dark .bg-blue-50\/60,
+.portal-dark .bg-blue-50\/70,
+.portal-dark .bg-blue-50\/75,
+.portal-dark .bg-blue-50\/80,
+.portal-dark .bg-blue-100,
+.portal-dark .bg-sky-50,
+.portal-dark .bg-sky-100 {
+  background-color: rgb(29 78 216 / 0.25) !important;
+}
+.portal-dark .border-blue-200,
+.portal-dark .border-blue-200\/70,
+.portal-dark .border-blue-200\/80,
+.portal-dark .border-blue-300,
+.portal-dark .border-sky-200\/70 {
+  border-color: rgb(59 130 246 / 0.45) !important;
+}
+.portal-dark .text-blue-900,
+.portal-dark .text-blue-800,
+.portal-dark .text-blue-700,
+.portal-dark .text-blue-600,
+.portal-dark .text-sky-800,
+.portal-dark .text-\[\#0284C7\],
+.portal-dark .text-\[\#1D4ED8\],
+.portal-dark .text-\[\#1E40AF\] {
+  color: #93c5fd !important;
+}
+
+/* Accessible green semantic surfaces in Night theme */
+.portal-dark .bg-emerald-50,
+.portal-dark .bg-emerald-50\/50,
+.portal-dark .bg-emerald-50\/60,
+.portal-dark .bg-emerald-50\/70,
+.portal-dark .bg-emerald-50\/80,
+.portal-dark .bg-emerald-100,
+.portal-dark .bg-green-50,
+.portal-dark .bg-green-100 {
+  background-color: rgb(21 128 61 / 0.25) !important;
+}
+.portal-dark .border-emerald-200,
+.portal-dark .border-emerald-200\/70,
+.portal-dark .border-emerald-200\/80,
+.portal-dark .border-emerald-100,
+.portal-dark .border-green-200 {
+  border-color: rgb(34 197 94 / 0.4) !important;
+}
+.portal-dark .text-emerald-900,
+.portal-dark .text-emerald-800,
+.portal-dark .text-emerald-700,
+.portal-dark .text-green-900,
+.portal-dark .text-green-800,
+.portal-dark .text-green-700 {
+  color: #86efac !important;
+}
+
+/* Accessible amber & red semantic surfaces in Night theme */
+.portal-dark .bg-amber-50,
+.portal-dark .bg-amber-50\/60,
+.portal-dark .bg-amber-50\/80,
+.portal-dark .bg-amber-100 {
+  background-color: rgb(180 83 9 / 0.28) !important;
+}
+.portal-dark .border-amber-200,
+.portal-dark .border-amber-200\/80,
+.portal-dark .border-amber-300 {
+  border-color: rgb(245 158 11 / 0.45) !important;
+}
+.portal-dark .text-amber-900,
+.portal-dark .text-amber-800,
+.portal-dark .text-amber-700 {
+  color: #fcd34d !important;
+}
+
+.portal-dark .bg-indigo-50,
+.portal-dark .bg-indigo-100,
+.portal-dark .bg-purple-50,
+.portal-dark .bg-purple-50\/70,
+.portal-dark .bg-purple-100 {
+  background-color: rgb(49 46 129 / 0.36) !important;
+}
+.portal-dark .border-indigo-200,
+.portal-dark .border-indigo-200\/70,
+.portal-dark .border-purple-200 {
+  border-color: rgb(99 102 241 / 0.45) !important;
+}
+.portal-dark .text-indigo-900,
+.portal-dark .text-indigo-800,
+.portal-dark .text-indigo-700,
+.portal-dark .text-purple-900,
+.portal-dark .text-purple-800,
+.portal-dark .text-purple-700 {
+  color: #c7d2fe !important;
+}
+
+.portal-dark .bg-rose-50,
+.portal-dark .bg-rose-50\/60,
+.portal-dark .bg-rose-100 {
+  background-color: rgb(159 18 57 / 0.32) !important;
+}
+.portal-dark .border-rose-200 {
+  border-color: rgb(244 63 94 / 0.45) !important;
+}
+.portal-dark .text-rose-900,
+.portal-dark .text-rose-800,
+.portal-dark .text-rose-700 {
+  color: #fda4af !important;
+}
+
+/* Dark inputs, selects, and hover refinements */
+.portal-dark input:not([type='checkbox']):not([type='radio']),
+.portal-dark select,
+.portal-dark textarea {
+  background-color: #0b1220 !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+.portal-dark input:disabled,
+.portal-dark select:disabled {
+  background-color: #18253d !important;
+  color: #94a3b8 !important;
+}
+
+.portal-dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #26354d !important;
+}
+
+.portal-dark .hover\:bg-slate-50:hover,
+.portal-dark .hover\:bg-slate-50\/50:hover,
+.portal-dark .hover\:bg-slate-50\/60:hover,
+.portal-dark .hover\:bg-slate-100:hover,
+.portal-dark .hover\:bg-slate-100\/70:hover {
+  background-color: #18253d !important;
 }

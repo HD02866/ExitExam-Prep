@@ -8,6 +8,48 @@
       "when": 1795784803746,
       "tag": "0000_fresh_preak",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1796420408561,
+      "tag": "0001_tidy_inertia",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1797337366342,
+      "tag": "0002_regular_shinko_yamashiro",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1797367301011,
+      "tag": "0003_abandoned_dragon_lord",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1797458552800,
+      "tag": "0004_glossy_the_watchers",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1797492901329,
+      "tag": "0005_first_wrecking_crew",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1797630927609,
+      "tag": "0006_gray_flatman",
+      "breakpoints": true
     }
   ]
 }

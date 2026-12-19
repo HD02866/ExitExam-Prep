@@ -176,7 +176,7 @@ export function CoursesClient({ initialCourses, departments }: CoursesClientProp
             placeholder="Search by course code or title..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
           />
         </div>
 
@@ -185,7 +185,7 @@ export function CoursesClient({ initialCourses, departments }: CoursesClientProp
           <select
             value={selectedDeptFilter}
             onChange={(e) => setSelectedDeptFilter(e.target.value)}
-            className="w-full sm:w-64 text-xs rounded-lg border border-slate-300 py-1.5 px-2.5 bg-white text-slate-700 focus:outline-none focus:border-emerald-500"
+            className="w-full sm:w-64 text-xs rounded-lg border border-slate-300 py-1.5 px-2.5 bg-white text-slate-700 focus:outline-none focus:border-[#1D4ED8]"
           >
             <option value="all">All Departments ({departments.length})</option>
             {departments.map((d) => (
@@ -216,7 +216,7 @@ export function CoursesClient({ initialCourses, departments }: CoursesClientProp
                 filteredCourses.map((course) => (
                   <tr key={course.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="py-3.5 px-4">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-blue-50 text-[#1D4ED8] border border-blue-200">
                         {course.code}
                       </span>
                     </td>
@@ -346,7 +346,7 @@ export function CoursesClient({ initialCourses, departments }: CoursesClientProp
               name="description"
               rows={3}
               placeholder="Syllabus scope and exit examination focus..."
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
             />
           </div>
 
@@ -404,7 +404,7 @@ export function CoursesClient({ initialCourses, departments }: CoursesClientProp
                 name="description"
                 rows={3}
                 defaultValue={selectedCourse.description || ''}
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
               />
             </div>
 
@@ -415,7 +415,7 @@ export function CoursesClient({ initialCourses, departments }: CoursesClientProp
                 name="isActive"
                 value="true"
                 defaultChecked={selectedCourse.is_active}
-                className="h-4 w-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300"
+                className="h-4 w-4 rounded text-[#1D4ED8] focus:ring-[#1D4ED8] border-slate-300"
               />
               <label htmlFor="edit-course-active" className="text-sm font-medium text-slate-700">
                 Course is active (available for student preparation)

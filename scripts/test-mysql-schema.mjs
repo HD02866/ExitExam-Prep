@@ -9,7 +9,10 @@ import { randomUUID } from 'crypto';
 
 config({ path: '.env.local' });
 
-const conn = await createConnection(process.env.MYSQL_DATABASE_URL);
+const targetDb = process.argv[2];
+const rawUrl = process.env.MYSQL_DATABASE_URL;
+const url = targetDb ? (() => { const u = new URL(rawUrl); u.pathname = `/${targetDb}`; return u.toString(); })() : rawUrl;
+const conn = await createConnection({ uri: url, connectTimeout: 30000 });
 
 let passed = 0;
 let failed = 0;

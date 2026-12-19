@@ -246,8 +246,8 @@ export function ExamsListClient({
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <span className="text-xs font-medium text-emerald-600">Published Active</span>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">{publishedCount}</div>
+          <span className="text-xs font-medium text-[#1D4ED8]">Published Active</span>
+          <div className="text-2xl font-bold text-[#142B4D] mt-1">{publishedCount}</div>
           <p className="text-[11px] text-slate-400 mt-0.5">Available for candidates</p>
         </div>
 
@@ -275,7 +275,7 @@ export function ExamsListClient({
                 placeholder="Search exams by title, course, or dept..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                className="w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-100"
               />
             </div>
           </div>
@@ -284,7 +284,7 @@ export function ExamsListClient({
             <select
               value={selectedDeptFilter}
               onChange={(e) => setSelectedDeptFilter(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-100"
             >
               {deptOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -298,7 +298,7 @@ export function ExamsListClient({
             <select
               value={selectedTypeFilter}
               onChange={(e) => setSelectedTypeFilter(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-100"
             >
               {typeOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -312,7 +312,7 @@ export function ExamsListClient({
             <select
               value={selectedStatusFilter}
               onChange={(e) => setSelectedStatusFilter(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-100"
             >
               {statusOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -360,7 +360,7 @@ export function ExamsListClient({
                     {exam.status.toUpperCase()}
                   </Badge>
 
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-[#1D4ED8] border border-blue-200">
                     {exam.exam_type === 'exit_exam' ? (
                       <>
                         <Award className="h-3 w-3" /> Exit Exam
@@ -387,7 +387,7 @@ export function ExamsListClient({
 
                 <Link
                   href={`${basePath}/${exam.id}`}
-                  className="block text-base font-bold text-slate-900 hover:text-emerald-600 transition-colors truncate"
+                  className="block text-base font-bold text-[#142B4D] hover:text-[#1D4ED8] transition-colors truncate"
                 >
                   {exam.title}
                 </Link>
@@ -410,6 +410,12 @@ export function ExamsListClient({
                     <Calendar className="h-3.5 w-3.5" /> Year {exam.exam_year}
                   </span>
                   <span>Pass: {exam.passing_score}%</span>
+                  <span>
+                    Attempts:{' '}
+                    {exam.allow_unlimited_attempts
+                      ? 'Unlimited'
+                      : `${exam.max_attempts}`}
+                  </span>
                 </div>
               </div>
 

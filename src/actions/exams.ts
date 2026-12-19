@@ -1,10 +1,31 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
-import { requireInstructor, requireAuth } from '@/lib/auth-helpers';
-import { logAdminActivity } from '@/lib/activity-logger';
+import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
-import type { ExamType, ExamStatus } from '@/types/database.types';
+import { and, count, desc, eq, inArray, type SQL } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { courses, departments } from '@/db/schema/mysql/academic';
+import { examAttempts } from '@/db/schema/mysql/attempts';
+import { exams } from '@/db/schema/mysql/exams';
+import { requireInstructor } from '@/lib/auth-helpers';
+import { logAdminActivity } from '@/lib/activity-logger';
+import {
+  getDatabaseErrorMessage,
+  isCheckConstraintViolationError,
+  isForeignKeyDeleteRestrictedError,
+  isForeignKeyMissingParentError,
+} from '@/lib/db/errors';
+import {
+  fetchQuestionsWithOptionsForExam,
+  getInstructorAssignedDepartments,
+  hydrateExamsWithDetails,
+  verifyDepartmentAuthorization,
+} from '@/lib/db/exams';
+import {
+  fetchExamIntegrityReview,
+  type ExamIntegrityReviewData,
+} from '@/lib/db/exam-integrity-review';
+import type { ExamStatus, ExamType, ExamWithDetails } from '@/types/database.types';
 
 export interface ExamActionResult {
   success?: boolean;
@@ -20,188 +41,289 @@ export interface ExamValidationResult {
   totalPoints: number;
 }
 
-/**
- * Helper: Verify if an instructor is authorized for a specific department.
- * Admins are always authorized for all departments.
- */
-async function verifyDepartmentAuthorization(
-  userId: string,
-  userRole: string,
-  departmentId: string
-): Promise<boolean> {
-  if (userRole === 'admin') return true;
-  if (userRole !== 'instructor') return false;
+export interface ExamListFilters {
+  departmentId?: string;
+  courseId?: string;
+  status?: ExamStatus;
+  examType?: ExamType;
+  search?: string;
+}
 
-  const supabase = await createClient();
-  const { data: assignment } = await supabase
-    .from('instructor_departments')
-    .select('id')
-    .eq('instructor_id', userId)
-    .eq('department_id', departmentId)
-    .maybeSingle();
+export interface ExamListResult {
+  exams: ExamWithDetails[];
+  error?: string;
+}
 
-  return Boolean(assignment);
+export interface ExamDetailResult {
+  exam: ExamWithDetails | null;
+  error?: string;
 }
 
 /**
- * Validate an examination for publication against all 10 academic and architectural rules.
+ * List examinations scoped to the caller's role and assigned departments.
+ */
+export async function listExams(filters: ExamListFilters = {}): Promise<ExamListResult> {
+  try {
+    const { user, profile } = await requireInstructor();
+
+    const conditions: SQL[] = [];
+
+    if (profile.role !== 'admin') {
+      const assignedDepts = await getInstructorAssignedDepartments(user.id);
+      const allowedDeptIds = assignedDepts.map((d) => d.id);
+      if (allowedDeptIds.length === 0) {
+        return { exams: [] };
+      }
+
+      if (filters.departmentId) {
+        if (!allowedDeptIds.includes(filters.departmentId)) {
+          return { exams: [] };
+        }
+        conditions.push(eq(exams.departmentId, filters.departmentId));
+      } else {
+        conditions.push(inArray(exams.departmentId, allowedDeptIds));
+      }
+    } else if (filters.departmentId) {
+      conditions.push(eq(exams.departmentId, filters.departmentId));
+    }
+
+    if (filters.courseId) {
+      conditions.push(eq(exams.courseId, filters.courseId));
+    }
+    if (filters.status) {
+      conditions.push(eq(exams.status, filters.status));
+    }
+    if (filters.examType) {
+      conditions.push(eq(exams.examType, filters.examType));
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    const examRows = await mysqlDb
+      .select()
+      .from(exams)
+      .where(whereClause)
+      .orderBy(desc(exams.createdAt));
+
+    let hydrated = await hydrateExamsWithDetails(examRows);
+
+    const search = filters.search?.trim().toLowerCase();
+    if (search) {
+      hydrated = hydrated.filter(
+        (e) =>
+          e.title.toLowerCase().includes(search) ||
+          (e.description && e.description.toLowerCase().includes(search)) ||
+          (e.department && e.department.name.toLowerCase().includes(search)) ||
+          (e.department && e.department.code.toLowerCase().includes(search)) ||
+          (e.course && e.course.code.toLowerCase().includes(search))
+      );
+    }
+
+    return { exams: hydrated };
+  } catch (err: unknown) {
+    return {
+      exams: [],
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'Failed to list examinations.'
+      ),
+    };
+  }
+}
+
+/**
+ * Retrieve single examination with department & course details, enforcing department access control.
+ */
+export async function getExamById(examId: string): Promise<ExamDetailResult> {
+  try {
+    const { user, profile } = await requireInstructor();
+
+    const [examRow] = await mysqlDb
+      .select()
+      .from(exams)
+      .where(eq(exams.id, examId))
+      .limit(1);
+
+    if (!examRow) {
+      return { exam: null, error: 'Examination not found.' };
+    }
+
+    const isAuthorized = await verifyDepartmentAuthorization(
+      user.id,
+      profile.role,
+      examRow.departmentId
+    );
+    if (!isAuthorized) {
+      return {
+        exam: null,
+        error: 'Unauthorized: You do not have permission to view or manage this examination.',
+      };
+    }
+
+    const [hydrated] = await hydrateExamsWithDetails([examRow]);
+    return { exam: hydrated ?? null };
+  } catch (err: unknown) {
+    return {
+      exam: null,
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'Failed to load examination.'
+      ),
+    };
+  }
+}
+
+/**
+ * Validate an examination for publication against all academic and architectural rules.
  */
 export async function validateExamForPublication(examId: string): Promise<ExamValidationResult> {
-  const { profile } = await requireInstructor();
-  const supabase = await createClient();
+  try {
+    const { profile } = await requireInstructor();
 
-  // 1. Fetch Exam details
-  const { data: exam, error: examError } = await supabase
-    .from('exams')
-    .select('*, department:departments(*), course:courses(*)')
-    .eq('id', examId)
-    .single();
+    const [examRow] = await mysqlDb
+      .select()
+      .from(exams)
+      .where(eq(exams.id, examId))
+      .limit(1);
 
-  if (examError || !exam) {
-    return {
-      isValid: false,
-      errors: ['Examination record not found.'],
-      questionCount: 0,
-      totalPoints: 0,
-    };
-  }
+    if (!examRow) {
+      return {
+        isValid: false,
+        errors: ['Examination record not found.'],
+        questionCount: 0,
+        totalPoints: 0,
+      };
+    }
 
-  // Verify access authorization
-  const isAuthorized = await verifyDepartmentAuthorization(
-    profile.id,
-    profile.role,
-    exam.department_id
-  );
-  if (!isAuthorized) {
-    return {
-      isValid: false,
-      errors: ['Unauthorized: You do not have permission to view or manage this examination.'],
-      questionCount: 0,
-      totalPoints: 0,
-    };
-  }
+    const isAuthorized = await verifyDepartmentAuthorization(
+      profile.id,
+      profile.role,
+      examRow.departmentId
+    );
+    if (!isAuthorized) {
+      return {
+        isValid: false,
+        errors: ['Unauthorized: You do not have permission to view or manage this examination.'],
+        questionCount: 0,
+        totalPoints: 0,
+      };
+    }
 
-  const errors: string[] = [];
+    const [hydrated] = await hydrateExamsWithDetails([examRow]);
+    const exam = hydrated;
+    const errors: string[] = [];
 
-  // Check 1: Exam title
-  if (!exam.title || exam.title.trim().length < 3) {
-    errors.push('Examination title must be at least 3 characters long.');
-  }
+    if (!exam.title || exam.title.trim().length < 3) {
+      errors.push('Examination title must be at least 3 characters long.');
+    }
 
-  // Check 2: Department exists and is active
-  if (!exam.department) {
-    errors.push('The associated academic department does not exist.');
-  } else if (!exam.department.is_active) {
-    errors.push(`The academic department "${exam.department.name}" is currently inactive.`);
-  }
+    if (!exam.department) {
+      errors.push('The associated academic department does not exist.');
+    } else if (!exam.department.is_active) {
+      errors.push(`The academic department "${exam.department.name}" is currently inactive.`);
+    }
 
-  // Check 3 & 4: Course relationship & validity
-  if (exam.exam_type === 'course_exam') {
-    if (!exam.course_id || !exam.course) {
-      errors.push('Course examinations must be associated with a valid course.');
-    } else {
+    if (exam.exam_type === 'course_exam') {
+      if (!exam.course_id || !exam.course) {
+        errors.push('Course examinations must be associated with a valid course.');
+      } else {
+        if (exam.course.department_id !== exam.department_id) {
+          errors.push('The associated course does not belong to the selected academic department.');
+        }
+        if (!exam.course.is_active) {
+          errors.push(
+            `The associated course "${exam.course.code} — ${exam.course.title}" is inactive.`
+          );
+        }
+      }
+    } else if (exam.course_id && exam.course) {
       if (exam.course.department_id !== exam.department_id) {
         errors.push('The associated course does not belong to the selected academic department.');
       }
-      if (!exam.course.is_active) {
-        errors.push(`The associated course "${exam.course.code} — ${exam.course.title}" is inactive.`);
+    }
+
+    if (exam.duration_minutes <= 0) {
+      errors.push('Examination duration must be greater than 0 minutes.');
+    }
+
+    if (exam.passing_score < 0 || exam.passing_score > 100) {
+      errors.push('Passing score must be between 0% and 100%.');
+    }
+
+    const questionList = await fetchQuestionsWithOptionsForExam(examId);
+    const questionCount = questionList.length;
+    let totalPoints = 0;
+
+    if (questionCount === 0) {
+      errors.push('At least one question is required before an examination can be published.');
+    }
+
+    questionList.forEach((q, idx) => {
+      const qNum = idx + 1;
+      const pts = Number(q.points) || 0;
+      totalPoints += pts;
+
+      if (!q.points || pts <= 0) {
+        errors.push(`Question #${qNum} has invalid points (must be greater than 0).`);
       }
-    }
-  } else if (exam.course_id && exam.course) {
-    if (exam.course.department_id !== exam.department_id) {
-      errors.push('The associated course does not belong to the selected academic department.');
-    }
-  }
 
-  // Check 5: Duration positive
-  if (exam.duration_minutes <= 0) {
-    errors.push('Examination duration must be greater than 0 minutes.');
-  }
+      if (!q.question_text || q.question_text.trim().length === 0) {
+        errors.push(`Question #${qNum} question text is empty.`);
+      }
 
-  // Check Passing score
-  if (exam.passing_score < 0 || exam.passing_score > 100) {
-    errors.push('Passing score must be between 0% and 100%.');
-  }
+      const options = q.options || [];
+      if (options.length !== 4) {
+        errors.push(
+          `Question #${qNum} has ${options.length} options (exactly 4 options A, B, C, D are required).`
+        );
+      } else {
+        const keys = new Set(options.map((o) => o.option_key));
+        (['A', 'B', 'C', 'D'] as const).forEach((k) => {
+          if (!keys.has(k)) {
+            errors.push(`Question #${qNum} is missing Option ${k}.`);
+          }
+        });
 
-  // Check 6, 7, 8, 9, 10: Fetch questions and options
-  const { data: questions, error: qError } = await supabase
-    .from('questions')
-    .select('*, options:question_options(*)')
-    .eq('exam_id', examId)
-    .order('question_order');
-
-  if (qError) {
-    errors.push(`Failed to retrieve examination questions: ${qError.message}`);
-    return { isValid: false, errors, questionCount: 0, totalPoints: 0 };
-  }
-
-  const questionList = questions || [];
-  const questionCount = questionList.length;
-  let totalPoints = 0;
-
-  if (questionCount === 0) {
-    errors.push('At least one question is required before an examination can be published.');
-  }
-
-  questionList.forEach((q, idx) => {
-    const qNum = idx + 1;
-    totalPoints += Number(q.points) || 0;
-
-    // Check points
-    if (!q.points || Number(q.points) <= 0) {
-      errors.push(`Question #${qNum} has invalid points (must be greater than 0).`);
-    }
-
-    // Check Question text
-    if (!q.question_text || q.question_text.trim().length === 0) {
-      errors.push(`Question #${qNum} question text is empty.`);
-    }
-
-    const options = (q.options || []) as Array<{
-      id: string;
-      option_key: string;
-      option_text: string;
-      is_correct: boolean;
-    }>;
-
-    // Check Exactly 4 options
-    if (options.length !== 4) {
-      errors.push(`Question #${qNum} has ${options.length} options (exactly 4 options A, B, C, D are required).`);
-    } else {
-      const keys = new Set(options.map((o) => o.option_key));
-      ['A', 'B', 'C', 'D'].forEach((k) => {
-        if (!keys.has(k)) {
-          errors.push(`Question #${qNum} is missing Option ${k}.`);
+        const emptyOptions = options.filter(
+          (o) => !o.option_text || o.option_text.trim().length === 0
+        );
+        if (emptyOptions.length > 0) {
+          errors.push(`Question #${qNum} has ${emptyOptions.length} blank answer option(s).`);
         }
-      });
-
-      const emptyOptions = options.filter((o) => !o.option_text || o.option_text.trim().length === 0);
-      if (emptyOptions.length > 0) {
-        errors.push(`Question #${qNum} has ${emptyOptions.length} blank answer option(s).`);
       }
-    }
 
-    // Check Exactly 1 correct answer
-    const correctCount = options.filter((o) => o.is_correct === true).length;
-    if (correctCount === 0) {
-      errors.push(`Question #${qNum} does not have a correct answer selected.`);
-    } else if (correctCount > 1) {
-      errors.push(`Question #${qNum} has multiple correct answers marked (${correctCount}). Exactly one must be correct.`);
-    }
-  });
+      const correctCount = options.filter((o) => o.is_correct === true).length;
+      if (correctCount === 0) {
+        errors.push(`Question #${qNum} does not have a correct answer selected.`);
+      } else if (correctCount > 1) {
+        errors.push(
+          `Question #${qNum} has multiple correct answers marked (${correctCount}). Exactly one must be correct.`
+        );
+      }
+    });
 
-  return {
-    isValid: errors.length === 0,
-    errors,
-    questionCount,
-    totalPoints,
-  };
+    return {
+      isValid: errors.length === 0,
+      errors,
+      questionCount,
+      totalPoints,
+    };
+  } catch (err: unknown) {
+    return {
+      isValid: false,
+      errors: [
+        getDatabaseErrorMessage(
+          err,
+          err instanceof Error ? err.message : 'Failed to validate examination.'
+        ),
+      ],
+      questionCount: 0,
+      totalPoints: 0,
+    };
+  }
 }
 
 /**
- * Create a new examination.
- * Admins can create exams for any department.
- * Instructors can ONLY create exams for their assigned departments.
+ * Create a new examination (strictly initialized in 'draft' status).
  */
 export async function createExam(
   prevState: ExamActionResult | null,
@@ -209,51 +331,67 @@ export async function createExam(
 ): Promise<ExamActionResult> {
   try {
     const { user, profile } = await requireInstructor();
-    const supabase = await createClient();
 
     const title = formData.get('title')?.toString().trim();
     const description = formData.get('description')?.toString().trim() || null;
     const departmentId = formData.get('departmentId')?.toString().trim();
     const examType = formData.get('examType')?.toString().trim() as ExamType;
     const courseId = formData.get('courseId')?.toString().trim() || null;
-    const examYear = parseInt(formData.get('examYear')?.toString().trim() || new Date().getFullYear().toString(), 10);
-    const durationMinutes = parseInt(formData.get('durationMinutes')?.toString().trim() || '60', 10);
-    const maxAttempts = parseInt(formData.get('maxAttempts')?.toString().trim() || '1', 10);
-    const passingScore = parseFloat(formData.get('passingScore')?.toString().trim() || '50.00');
+    const examYear = parseInt(
+      formData.get('examYear')?.toString().trim() || new Date().getFullYear().toString(),
+      10
+    );
+    const durationMinutes = parseInt(
+      formData.get('durationMinutes')?.toString().trim() || '60',
+      10
+    );
+    const maxAttemptsRaw = parseInt(formData.get('maxAttempts')?.toString().trim() || '1', 10);
+    const allowUnlimitedAttempts =
+      formData.get('allowUnlimitedAttempts')?.toString().trim().toLowerCase() === 'true';
+    const maxAttempts = allowUnlimitedAttempts ? 1 : maxAttemptsRaw;
+    const passingScore = parseFloat(
+      formData.get('passingScore')?.toString().trim() || '50.00'
+    );
 
-    // Validation: Title
     if (!title || title.length < 3) {
       return { error: 'Examination title must be at least 3 characters long.' };
     }
+    if (title.length > 255) {
+      return { error: 'Examination title must be 255 characters or fewer.' };
+    }
 
-    // Validation: Department
     if (!departmentId) {
       return { error: 'Academic department is required.' };
     }
 
-    // Authorization: Check department assignment for instructors
     const isAuthorized = await verifyDepartmentAuthorization(user.id, profile.role, departmentId);
     if (!isAuthorized) {
       return {
-        error: 'Unauthorized: You are only permitted to create examinations within your assigned departments.',
+        error:
+          'Unauthorized: You are only permitted to create examinations within your assigned departments.',
       };
     }
 
-    // Verify Department exists and is active
-    const { data: dept, error: deptError } = await supabase
-      .from('departments')
-      .select('id, name, code, is_active')
-      .eq('id', departmentId)
-      .single();
+    const [dept] = await mysqlDb
+      .select({
+        id: departments.id,
+        name: departments.name,
+        code: departments.code,
+        isActive: departments.isActive,
+      })
+      .from(departments)
+      .where(eq(departments.id, departmentId))
+      .limit(1);
 
-    if (deptError || !dept) {
+    if (!dept) {
       return { error: 'Selected academic department does not exist.' };
     }
-    if (!dept.is_active) {
-      return { error: `Department "${dept.name}" is currently inactive. Cannot create examinations.` };
+    if (!dept.isActive) {
+      return {
+        error: `Department "${dept.name}" is currently inactive. Cannot create examinations.`,
+      };
     }
 
-    // Validation: Exam type & Course
     if (examType !== 'exit_exam' && examType !== 'course_exam') {
       return { error: 'Invalid examination type selected.' };
     }
@@ -262,73 +400,73 @@ export async function createExam(
       if (!courseId) {
         return { error: 'Course examinations require an associated academic course.' };
       }
-      const { data: course, error: courseError } = await supabase
-        .from('courses')
-        .select('id, code, title, department_id, is_active')
-        .eq('id', courseId)
-        .single();
+      const [course] = await mysqlDb
+        .select({
+          id: courses.id,
+          code: courses.code,
+          title: courses.title,
+          departmentId: courses.departmentId,
+          isActive: courses.isActive,
+        })
+        .from(courses)
+        .where(eq(courses.id, courseId))
+        .limit(1);
 
-      if (courseError || !course) {
+      if (!course) {
         return { error: 'Selected course does not exist.' };
       }
-      if (course.department_id !== departmentId) {
+      if (course.departmentId !== departmentId) {
         return { error: 'Selected course does not belong to the selected department.' };
       }
-      if (!course.is_active) {
+      if (!course.isActive) {
         return { error: `Selected course "${course.code} — ${course.title}" is inactive.` };
       }
     } else if (courseId) {
-      // Optional course for exit exam must match department
-      const { data: course } = await supabase
-        .from('courses')
-        .select('id, department_id')
-        .eq('id', courseId)
-        .single();
+      const [course] = await mysqlDb
+        .select({ id: courses.id, departmentId: courses.departmentId })
+        .from(courses)
+        .where(eq(courses.id, courseId))
+        .limit(1);
 
-      if (course && course.department_id !== departmentId) {
+      if (!course) {
+        return { error: 'Selected course does not exist.' };
+      }
+      if (course.departmentId !== departmentId) {
         return { error: 'Selected course does not belong to the selected department.' };
       }
     }
 
-    // Validation: Numbers
-    if (isNaN(examYear) || examYear < 2000 || examYear > 2100) {
+    if (Number.isNaN(examYear) || examYear < 2000 || examYear > 2100) {
       return { error: 'Examination year must be a valid year between 2000 and 2100.' };
     }
-    if (isNaN(durationMinutes) || durationMinutes <= 0) {
+    if (Number.isNaN(durationMinutes) || durationMinutes <= 0) {
       return { error: 'Examination duration must be a positive number of minutes.' };
     }
-    if (isNaN(maxAttempts) || maxAttempts < 1) {
-      return { error: 'Maximum attempts must be at least 1.' };
+    if (!allowUnlimitedAttempts && (Number.isNaN(maxAttempts) || maxAttempts < 1 || maxAttempts > 1000)) {
+      return { error: 'Maximum attempts must be a valid integer between 1 and 1000.' };
     }
-    if (isNaN(passingScore) || passingScore < 0 || passingScore > 100) {
+    if (!Number.isFinite(passingScore) || passingScore < 0 || passingScore > 100) {
       return { error: 'Passing score must be between 0% and 100%.' };
     }
 
-    // Insert examination strictly in 'draft' status
-    const { data: newExam, error: insertError } = await supabase
-      .from('exams')
-      .insert({
-        title,
-        description,
-        department_id: departmentId,
-        exam_type: examType,
-        course_id: courseId,
-        exam_year: examYear,
-        duration_minutes: durationMinutes,
-        total_questions: 0,
-        max_attempts: maxAttempts,
-        passing_score: passingScore,
-        status: 'draft',
-        created_by: user.id,
-      })
-      .select('id')
-      .single();
+    const newExamId = randomUUID();
+    await mysqlDb.insert(exams).values({
+      id: newExamId,
+      title,
+      description,
+      departmentId,
+      examType,
+      courseId,
+      examYear,
+      durationMinutes,
+      totalQuestions: 0,
+      maxAttempts,
+      allowUnlimitedAttempts,
+      passingScore: passingScore.toFixed(2),
+      status: 'draft',
+      createdBy: user.id,
+    });
 
-    if (insertError) {
-      return { error: insertError.message };
-    }
-
-    // Log admin activity if action performed by admin
     if (profile.role === 'admin') {
       await logAdminActivity({
         adminId: user.id,
@@ -336,7 +474,7 @@ export async function createExam(
         adminName: profile.full_name,
         actionType: 'exam_create',
         entityType: 'exam',
-        entityId: newExam.id,
+        entityId: newExamId,
         details: {
           title,
           departmentId,
@@ -350,9 +488,20 @@ export async function createExam(
 
     revalidatePath('/admin/exams');
     revalidatePath('/instructor/exams');
-    return { success: true, examId: newExam.id };
+    return { success: true, examId: newExamId };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isForeignKeyMissingParentError(err)) {
+      return { error: 'Selected department or course record was not found.' };
+    }
+    if (isCheckConstraintViolationError(err)) {
+      return { error: 'Examination parameters violated database integrity constraints.' };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
@@ -366,24 +515,21 @@ export async function updateExam(
 ): Promise<ExamActionResult> {
   try {
     const { user, profile } = await requireInstructor();
-    const supabase = await createClient();
 
-    // Fetch existing exam
-    const { data: existingExam, error: fetchError } = await supabase
-      .from('exams')
-      .select('*, department:departments(*)')
-      .eq('id', examId)
-      .single();
+    const [existingExam] = await mysqlDb
+      .select()
+      .from(exams)
+      .where(eq(exams.id, examId))
+      .limit(1);
 
-    if (fetchError || !existingExam) {
+    if (!existingExam) {
       return { error: 'Examination not found.' };
     }
 
-    // Verify authorization
     const isAuthorized = await verifyDepartmentAuthorization(
       user.id,
       profile.role,
-      existingExam.department_id
+      existingExam.departmentId
     );
     if (!isAuthorized) {
       return {
@@ -393,73 +539,161 @@ export async function updateExam(
 
     const title = formData.get('title')?.toString().trim();
     const description = formData.get('description')?.toString().trim() || null;
-    const departmentId = formData.get('departmentId')?.toString().trim() || existingExam.department_id;
-    const examType = (formData.get('examType')?.toString().trim() || existingExam.exam_type) as ExamType;
+    const departmentId =
+      formData.get('departmentId')?.toString().trim() || existingExam.departmentId;
+    const examType = (
+      formData.get('examType')?.toString().trim() || existingExam.examType
+    ) as ExamType;
     const courseId = formData.get('courseId')?.toString().trim() || null;
-    const examYear = parseInt(formData.get('examYear')?.toString().trim() || String(existingExam.exam_year), 10);
-    const durationMinutes = parseInt(formData.get('durationMinutes')?.toString().trim() || String(existingExam.duration_minutes), 10);
-    const maxAttempts = parseInt(formData.get('maxAttempts')?.toString().trim() || String(existingExam.max_attempts), 10);
-    const passingScore = parseFloat(formData.get('passingScore')?.toString().trim() || String(existingExam.passing_score));
+    const examYear = parseInt(
+      formData.get('examYear')?.toString().trim() || String(existingExam.examYear),
+      10
+    );
+    const durationMinutes = parseInt(
+      formData.get('durationMinutes')?.toString().trim() || String(existingExam.durationMinutes),
+      10
+    );
+    const hasUnlimitedField = formData.has('allowUnlimitedAttempts');
+    const allowUnlimitedAttempts = hasUnlimitedField
+      ? formData.get('allowUnlimitedAttempts')?.toString().trim().toLowerCase() === 'true'
+      : Boolean(existingExam.allowUnlimitedAttempts);
+    const parsedMaxAttempts = parseInt(
+      formData.get('maxAttempts')?.toString().trim() || String(existingExam.maxAttempts),
+      10
+    );
+    const maxAttempts = allowUnlimitedAttempts ? Number(existingExam.maxAttempts) || 1 : parsedMaxAttempts;
+    const passingScore = parseFloat(
+      formData.get('passingScore')?.toString().trim() || String(existingExam.passingScore)
+    );
+
+    const structuralChanged =
+      departmentId !== existingExam.departmentId ||
+      examType !== existingExam.examType ||
+      (courseId ?? null) !== (existingExam.courseId ?? null);
+
+    const scoringOrAttemptSettingsChanged =
+      durationMinutes !== Number(existingExam.durationMinutes) ||
+      allowUnlimitedAttempts !== Boolean(existingExam.allowUnlimitedAttempts) ||
+      (!allowUnlimitedAttempts && maxAttempts !== Number(existingExam.maxAttempts)) ||
+      (Number.isFinite(passingScore) &&
+        Number(passingScore.toFixed(2)) !== Number(existingExam.passingScore));
+
+    if (structuralChanged || scoringOrAttemptSettingsChanged) {
+      const [existingAttempt] = await mysqlDb
+        .select({ id: examAttempts.id })
+        .from(examAttempts)
+        .where(eq(examAttempts.examId, examId))
+        .limit(1);
+
+      if (existingAttempt) {
+        return {
+          error: structuralChanged
+            ? 'Cannot change department, exam type, or course on an examination that already has student attempts.'
+            : 'Cannot change duration, maximum attempts, or passing score on an examination that already has student attempts.',
+        };
+      }
+    }
 
     if (!title || title.length < 3) {
       return { error: 'Examination title must be at least 3 characters long.' };
     }
+    if (title.length > 255) {
+      return { error: 'Examination title must be 255 characters or fewer.' };
+    }
 
-    // If department was changed, verify authorization for new department
-    if (departmentId !== existingExam.department_id) {
-      const isNewDeptAuthorized = await verifyDepartmentAuthorization(user.id, profile.role, departmentId);
+    if (departmentId !== existingExam.departmentId) {
+      const isNewDeptAuthorized = await verifyDepartmentAuthorization(
+        user.id,
+        profile.role,
+        departmentId
+      );
       if (!isNewDeptAuthorized) {
-        return { error: 'Unauthorized: You cannot reassign an examination to an unassigned department.' };
+        return {
+          error: 'Unauthorized: You cannot reassign an examination to an unassigned department.',
+        };
+      }
+
+      const [targetDept] = await mysqlDb
+        .select({ id: departments.id, name: departments.name, isActive: departments.isActive })
+        .from(departments)
+        .where(eq(departments.id, departmentId))
+        .limit(1);
+
+      if (!targetDept) {
+        return { error: 'Selected academic department does not exist.' };
+      }
+      if (!targetDept.isActive) {
+        return { error: `Department "${targetDept.name}" is currently inactive.` };
       }
     }
 
-    // Validate course when course_exam
+    if (examType !== 'exit_exam' && examType !== 'course_exam') {
+      return { error: 'Invalid examination type selected.' };
+    }
+
     if (examType === 'course_exam') {
       if (!courseId) {
         return { error: 'Course examinations require an associated academic course.' };
       }
-      const { data: course, error: courseError } = await supabase
-        .from('courses')
-        .select('id, department_id, is_active')
-        .eq('id', courseId)
-        .single();
+      const [course] = await mysqlDb
+        .select({
+          id: courses.id,
+          departmentId: courses.departmentId,
+          isActive: courses.isActive,
+        })
+        .from(courses)
+        .where(eq(courses.id, courseId))
+        .limit(1);
 
-      if (courseError || !course) {
+      if (!course) {
         return { error: 'Selected course does not exist.' };
       }
-      if (course.department_id !== departmentId) {
+      if (course.departmentId !== departmentId) {
+        return { error: 'Selected course does not belong to the selected department.' };
+      }
+    } else if (courseId) {
+      const [course] = await mysqlDb
+        .select({ id: courses.id, departmentId: courses.departmentId })
+        .from(courses)
+        .where(eq(courses.id, courseId))
+        .limit(1);
+
+      if (!course) {
+        return { error: 'Selected course does not exist.' };
+      }
+      if (course.departmentId !== departmentId) {
         return { error: 'Selected course does not belong to the selected department.' };
       }
     }
 
-    if (isNaN(durationMinutes) || durationMinutes <= 0) {
+    if (Number.isNaN(examYear) || examYear < 2000 || examYear > 2100) {
+      return { error: 'Examination year must be between 2000 and 2100.' };
+    }
+    if (Number.isNaN(durationMinutes) || durationMinutes <= 0) {
       return { error: 'Duration must be positive.' };
     }
-    if (isNaN(maxAttempts) || maxAttempts < 1) {
-      return { error: 'Maximum attempts must be at least 1.' };
+    if (!allowUnlimitedAttempts && (Number.isNaN(maxAttempts) || maxAttempts < 1 || maxAttempts > 1000)) {
+      return { error: 'Maximum attempts must be a valid integer between 1 and 1000.' };
     }
-    if (isNaN(passingScore) || passingScore < 0 || passingScore > 100) {
+    if (!Number.isFinite(passingScore) || passingScore < 0 || passingScore > 100) {
       return { error: 'Passing score must be between 0% and 100%.' };
     }
 
-    const { error: updateError } = await supabase
-      .from('exams')
-      .update({
+    await mysqlDb
+      .update(exams)
+      .set({
         title,
         description,
-        department_id: departmentId,
-        exam_type: examType,
-        course_id: courseId,
-        exam_year: examYear,
-        duration_minutes: durationMinutes,
-        max_attempts: maxAttempts,
-        passing_score: passingScore,
+        departmentId,
+        examType,
+        courseId,
+        examYear,
+        durationMinutes,
+        maxAttempts,
+        allowUnlimitedAttempts,
+        passingScore: passingScore.toFixed(2),
       })
-      .eq('id', examId);
-
-    if (updateError) {
-      return { error: updateError.message };
-    }
+      .where(eq(exams.id, examId));
 
     if (profile.role === 'admin') {
       await logAdminActivity({
@@ -484,7 +718,18 @@ export async function updateExam(
     revalidatePath('/instructor/exams');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isForeignKeyMissingParentError(err)) {
+      return { error: 'Selected department or course record was not found.' };
+    }
+    if (isCheckConstraintViolationError(err)) {
+      return { error: 'Examination settings violated database integrity constraints.' };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
@@ -494,28 +739,33 @@ export async function updateExam(
 export async function publishExam(examId: string): Promise<ExamActionResult> {
   try {
     const { user, profile } = await requireInstructor();
-    const supabase = await createClient();
 
-    // Fetch exam
-    const { data: exam, error: fetchError } = await supabase
-      .from('exams')
-      .select('*, department:departments(*)')
-      .eq('id', examId)
-      .single();
+    const [exam] = await mysqlDb
+      .select({
+        id: exams.id,
+        title: exams.title,
+        departmentId: exams.departmentId,
+        status: exams.status,
+      })
+      .from(exams)
+      .where(eq(exams.id, examId))
+      .limit(1);
 
-    if (fetchError || !exam) {
+    if (!exam) {
       return { error: 'Examination not found.' };
     }
 
-    // Verify authorization
-    const isAuthorized = await verifyDepartmentAuthorization(user.id, profile.role, exam.department_id);
+    const isAuthorized = await verifyDepartmentAuthorization(
+      user.id,
+      profile.role,
+      exam.departmentId
+    );
     if (!isAuthorized) {
       return {
         error: 'Unauthorized: You do not have permission to publish examinations for this department.',
       };
     }
 
-    // Run strict publication validation
     const validation = await validateExamForPublication(examId);
     if (!validation.isValid) {
       return {
@@ -524,15 +774,7 @@ export async function publishExam(examId: string): Promise<ExamActionResult> {
       };
     }
 
-    // Update status to 'published'
-    const { error: updateError } = await supabase
-      .from('exams')
-      .update({ status: 'published' })
-      .eq('id', examId);
-
-    if (updateError) {
-      return { error: updateError.message };
-    }
+    await mysqlDb.update(exams).set({ status: 'published' }).where(eq(exams.id, examId));
 
     if (profile.role === 'admin') {
       await logAdminActivity({
@@ -544,7 +786,7 @@ export async function publishExam(examId: string): Promise<ExamActionResult> {
         entityId: examId,
         details: {
           title: exam.title,
-          departmentId: exam.department_id,
+          departmentId: exam.departmentId,
           questionsCount: validation.questionCount,
           totalPoints: validation.totalPoints,
         },
@@ -557,41 +799,47 @@ export async function publishExam(examId: string): Promise<ExamActionResult> {
     revalidatePath('/instructor/exams');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
 /**
- * Unpublish an examination (revert from published to draft).
+ * Unpublish an examination (revert to draft).
  */
 export async function unpublishExam(examId: string): Promise<ExamActionResult> {
   try {
     const { user, profile } = await requireInstructor();
-    const supabase = await createClient();
 
-    const { data: exam, error: fetchError } = await supabase
-      .from('exams')
-      .select('title, department_id, status')
-      .eq('id', examId)
-      .single();
+    const [exam] = await mysqlDb
+      .select({
+        id: exams.id,
+        title: exams.title,
+        departmentId: exams.departmentId,
+        status: exams.status,
+      })
+      .from(exams)
+      .where(eq(exams.id, examId))
+      .limit(1);
 
-    if (fetchError || !exam) {
+    if (!exam) {
       return { error: 'Examination not found.' };
     }
 
-    const isAuthorized = await verifyDepartmentAuthorization(user.id, profile.role, exam.department_id);
+    const isAuthorized = await verifyDepartmentAuthorization(
+      user.id,
+      profile.role,
+      exam.departmentId
+    );
     if (!isAuthorized) {
       return { error: 'Unauthorized: Access restricted to assigned departments.' };
     }
 
-    const { error: updateError } = await supabase
-      .from('exams')
-      .update({ status: 'draft' })
-      .eq('id', examId);
-
-    if (updateError) {
-      return { error: updateError.message };
-    }
+    await mysqlDb.update(exams).set({ status: 'draft' }).where(eq(exams.id, examId));
 
     if (profile.role === 'admin') {
       await logAdminActivity({
@@ -611,7 +859,12 @@ export async function unpublishExam(examId: string): Promise<ExamActionResult> {
     revalidatePath('/instructor/exams');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
@@ -621,31 +874,32 @@ export async function unpublishExam(examId: string): Promise<ExamActionResult> {
 export async function archiveExam(examId: string): Promise<ExamActionResult> {
   try {
     const { user, profile } = await requireInstructor();
-    const supabase = await createClient();
 
-    const { data: exam, error: fetchError } = await supabase
-      .from('exams')
-      .select('title, department_id, status')
-      .eq('id', examId)
-      .single();
+    const [exam] = await mysqlDb
+      .select({
+        id: exams.id,
+        title: exams.title,
+        departmentId: exams.departmentId,
+        status: exams.status,
+      })
+      .from(exams)
+      .where(eq(exams.id, examId))
+      .limit(1);
 
-    if (fetchError || !exam) {
+    if (!exam) {
       return { error: 'Examination not found.' };
     }
 
-    const isAuthorized = await verifyDepartmentAuthorization(user.id, profile.role, exam.department_id);
+    const isAuthorized = await verifyDepartmentAuthorization(
+      user.id,
+      profile.role,
+      exam.departmentId
+    );
     if (!isAuthorized) {
       return { error: 'Unauthorized: Access restricted to assigned departments.' };
     }
 
-    const { error: updateError } = await supabase
-      .from('exams')
-      .update({ status: 'archived' })
-      .eq('id', examId);
-
-    if (updateError) {
-      return { error: updateError.message };
-    }
+    await mysqlDb.update(exams).set({ status: 'archived' }).where(eq(exams.id, examId));
 
     if (profile.role === 'admin') {
       await logAdminActivity({
@@ -665,7 +919,12 @@ export async function archiveExam(examId: string): Promise<ExamActionResult> {
     revalidatePath('/instructor/exams');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
   }
 }
 
@@ -675,31 +934,34 @@ export async function archiveExam(examId: string): Promise<ExamActionResult> {
 export async function deleteExam(examId: string): Promise<ExamActionResult> {
   try {
     const { user, profile } = await requireInstructor();
-    const supabase = await createClient();
 
-    const { data: exam, error: fetchError } = await supabase
-      .from('exams')
-      .select('title, department_id, status')
-      .eq('id', examId)
-      .single();
+    const [exam] = await mysqlDb
+      .select({
+        id: exams.id,
+        title: exams.title,
+        departmentId: exams.departmentId,
+        status: exams.status,
+      })
+      .from(exams)
+      .where(eq(exams.id, examId))
+      .limit(1);
 
-    if (fetchError || !exam) {
+    if (!exam) {
       return { error: 'Examination not found.' };
     }
 
-    const isAuthorized = await verifyDepartmentAuthorization(user.id, profile.role, exam.department_id);
+    const isAuthorized = await verifyDepartmentAuthorization(
+      user.id,
+      profile.role,
+      exam.departmentId
+    );
     if (!isAuthorized) {
-      return { error: 'Unauthorized: You cannot delete examinations outside your assigned departments.' };
+      return {
+        error: 'Unauthorized: You cannot delete examinations outside your assigned departments.',
+      };
     }
 
-    const { error: deleteError } = await supabase
-      .from('exams')
-      .delete()
-      .eq('id', examId);
-
-    if (deleteError) {
-      return { error: deleteError.message };
-    }
+    await mysqlDb.delete(exams).where(eq(exams.id, examId));
 
     if (profile.role === 'admin') {
       await logAdminActivity({
@@ -709,7 +971,7 @@ export async function deleteExam(examId: string): Promise<ExamActionResult> {
         actionType: 'exam_delete',
         entityType: 'exam',
         entityId: examId,
-        details: { title: exam.title, departmentId: exam.department_id },
+        details: { title: exam.title, departmentId: exam.departmentId },
       });
     }
 
@@ -717,6 +979,42 @@ export async function deleteExam(examId: string): Promise<ExamActionResult> {
     revalidatePath('/instructor/exams');
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : 'An error occurred' };
+    if (isForeignKeyDeleteRestrictedError(err)) {
+      return {
+        error:
+          'Cannot delete examination: student examination attempts or dependent records reference this exam.',
+      };
+    }
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'An error occurred'
+      ),
+    };
+  }
+}
+
+/**
+ * Retrieve attempt integrity and violation review logs for an examination.
+ * Admins may inspect all departments; instructors are restricted to assigned departments.
+ */
+export async function listExamIntegrityReviews(examId: string): Promise<{
+  review?: ExamIntegrityReviewData;
+  error?: string;
+}> {
+  try {
+    const { user, profile } = await requireInstructor();
+    const res = await fetchExamIntegrityReview(examId, user.id, profile.role);
+    if (res.error || !res.data) {
+      return { error: res.error || 'Unable to load integrity review.' };
+    }
+    return { review: res.data };
+  } catch (err: unknown) {
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'Failed to load examination integrity review.'
+      ),
+    };
   }
 }

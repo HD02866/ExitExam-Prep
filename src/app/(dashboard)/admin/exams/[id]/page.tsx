@@ -1,55 +1,54 @@
 import { notFound } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
+import { asc, eq } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { courses, departments } from '@/db/schema/mysql/academic';
+import { exams } from '@/db/schema/mysql/exams';
 import { requireAdmin } from '@/lib/auth-helpers';
+import {
+  fetchQuestionsWithOptionsForExam,
+  hydrateExamsWithDetails,
+} from '@/lib/db/exams';
+import { mapCourseRow, mapDepartmentRow } from '@/lib/db/mappers';
+import { fetchExamIntegrityReview } from '@/lib/db/exam-integrity-review';
 import { ExamDetailManager } from '@/components/exams/ExamDetailManager';
-import type {
-  ExamWithDetails,
-  QuestionWithOptions,
-  Department,
-  Course,
-} from '@/types/database.types';
+import { ExamIntegrityReviewPanel } from '@/components/exams/ExamIntegrityReviewPanel';
+
+export const dynamic = 'force-dynamic';
 
 interface PageProps {
   params: { id: string };
 }
 
 export default async function AdminExamDetailPage({ params }: PageProps) {
-  await requireAdmin();
-  const supabase = await createClient();
+  const { user, profile } = await requireAdmin();
 
-  const [{ data: examData, error: examError }, { data: questionsData }, { data: deptsData }, { data: coursesData }] =
-    await Promise.all([
-      supabase
-        .from('exams')
-        .select('*, department:departments(*), course:courses(*)')
-        .eq('id', params.id)
-        .single(),
-      supabase
-        .from('questions')
-        .select('*, options:question_options(*)')
-        .eq('exam_id', params.id)
-        .order('question_order'),
-      supabase.from('departments').select('*').order('name'),
-      supabase.from('courses').select('*').order('code'),
-    ]);
+  const [[examRow], questionList, deptRows, courseRows, integrityRes] = await Promise.all([
+    mysqlDb.select().from(exams).where(eq(exams.id, params.id)).limit(1),
+    fetchQuestionsWithOptionsForExam(params.id),
+    mysqlDb.select().from(departments).orderBy(asc(departments.name)),
+    mysqlDb.select().from(courses).orderBy(asc(courses.code)),
+    fetchExamIntegrityReview(params.id, user.id, profile.role),
+  ]);
 
-  if (examError || !examData) {
+  if (!examRow) {
     notFound();
   }
 
-  const exam = examData as ExamWithDetails;
-  const questions = (questionsData || []) as QuestionWithOptions[];
-  const departments = (deptsData || []) as Department[];
-  const courses = (coursesData || []) as Course[];
+  const [hydratedExam] = await hydrateExamsWithDetails([examRow]);
+  const mappedDepartments = deptRows.map(mapDepartmentRow);
+  const mappedCourses = courseRows.map(mapCourseRow);
 
   return (
-    <ExamDetailManager
-      exam={exam}
-      initialQuestions={questions}
-      departments={departments}
-      courses={courses}
-      isInstructor={false}
-      basePath="/admin/exams"
-    />
+    <>
+      <ExamDetailManager
+        exam={hydratedExam}
+        initialQuestions={questionList}
+        departments={mappedDepartments}
+        courses={mappedCourses}
+        isInstructor={false}
+        basePath="/admin/exams"
+      />
+      {integrityRes.data && <ExamIntegrityReviewPanel review={integrityRes.data} />}
+    </>
   );
 }

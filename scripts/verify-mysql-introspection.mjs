@@ -4,7 +4,10 @@ import { config } from 'dotenv';
 
 config({ path: '.env.local' });
 
-const conn = await createConnection(process.env.MYSQL_DATABASE_URL);
+const targetDb = process.argv[2];
+const rawUrl = process.env.MYSQL_DATABASE_URL;
+const url = targetDb ? (() => { const u = new URL(rawUrl); u.pathname = `/${targetDb}`; return u.toString(); })() : rawUrl;
+const conn = await createConnection({ uri: url, connectTimeout: 30000 });
 
 const [[meta]] = await conn.query('SELECT VERSION() AS version, DATABASE() AS db');
 console.log(`Server: ${meta.version} | Database: ${meta.db}`);
@@ -16,14 +19,17 @@ tables.forEach((t) => console.log(`  - ${Object.values(t)[0]}`));
 
 // 2. Foreign Keys
 const [fks] = await conn.query(`
-  SELECT TABLE_NAME, COLUMN_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
-  FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
-  WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL
-  ORDER BY TABLE_NAME, CONSTRAINT_NAME
+  SELECT k.TABLE_NAME, k.COLUMN_NAME, k.CONSTRAINT_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, rc.DELETE_RULE
+  FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+  JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc
+    ON k.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
+    AND k.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
+  WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL
+  ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME
 `);
 console.log(`\n[Foreign Keys] Count: ${fks.length}`);
 fks.forEach((r) =>
-  console.log(`  - ${r.TABLE_NAME}.${r.COLUMN_NAME} -> ${r.REFERENCED_TABLE_NAME}.${r.REFERENCED_COLUMN_NAME} (${r.CONSTRAINT_NAME})`)
+  console.log(`  - ${r.TABLE_NAME}.${r.COLUMN_NAME} -> ${r.REFERENCED_TABLE_NAME}.${r.REFERENCED_COLUMN_NAME} (${r.CONSTRAINT_NAME}, ON DELETE ${r.DELETE_RULE})`)
 );
 
 // 3. Indexes

@@ -1,39 +1,36 @@
-import { createClient } from '@/lib/supabase/server';
+import { desc, inArray } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { exams } from '@/db/schema/mysql/exams';
 import { requireInstructor } from '@/lib/auth-helpers';
+import {
+  getInstructorAssignedDepartments,
+  hydrateExamsWithDetails,
+} from '@/lib/db/exams';
 import { ExamsListClient } from '@/components/exams/ExamsListClient';
-import type { ExamWithDetails, Department } from '@/types/database.types';
+import type { ExamWithDetails } from '@/types/database.types';
+
+export const dynamic = 'force-dynamic';
 
 export default async function InstructorExamsPage() {
   const { profile } = await requireInstructor();
-  const supabase = await createClient();
 
-  // 1. Fetch assigned departments
-  const { data: assignments } = await supabase
-    .from('instructor_departments')
-    .select('department:departments(*)')
-    .eq('instructor_id', profile.id);
-
-  const assignedDepartments = (assignments || [])
-    .map((a: any) => a.department)
-    .filter(Boolean) as Department[];
-
+  const assignedDepartments = await getInstructorAssignedDepartments(profile.id);
   const deptIds = assignedDepartments.map((d) => d.id);
 
-  // 2. Fetch exams belonging to instructor's assigned departments
-  let exams: ExamWithDetails[] = [];
+  let hydratedExams: ExamWithDetails[] = [];
   if (deptIds.length > 0) {
-    const { data: examsData } = await supabase
-      .from('exams')
-      .select('*, department:departments(*), course:courses(*)')
-      .in('department_id', deptIds)
-      .order('created_at', { ascending: false });
+    const examRows = await mysqlDb
+      .select()
+      .from(exams)
+      .where(inArray(exams.departmentId, deptIds))
+      .orderBy(desc(exams.createdAt));
 
-    exams = (examsData || []) as ExamWithDetails[];
+    hydratedExams = await hydrateExamsWithDetails(examRows);
   }
 
   return (
     <ExamsListClient
-      initialExams={exams}
+      initialExams={hydratedExams}
       departments={assignedDepartments}
       isInstructor={true}
       basePath="/instructor/exams"

@@ -18,8 +18,8 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   onAction,
 }) => {
   return (
-    <div className="text-center py-12 px-4 rounded-xl border border-dashed border-slate-300 bg-white/50">
-      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500 mb-4">
+    <div className="text-center py-12 px-4 rounded-xl border border-dashed border-slate-300 bg-white">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-[#1D4ED8] border border-blue-200/70 mb-4">
         {icon || <FolderX className="h-6 w-6" />}
       </div>
       <h3 className="text-sm font-semibold text-slate-900">{title}</h3>

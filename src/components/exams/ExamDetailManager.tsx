@@ -283,7 +283,7 @@ export function ExamDetailManager({
                 {exam.status.toUpperCase()}
               </Badge>
 
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-[#1D4ED8] border border-blue-200">
                 {exam.exam_type === 'exit_exam' ? (
                   <>
                     <Award className="h-3 w-3" /> Exit Examination
@@ -338,6 +338,16 @@ export function ExamDetailManager({
               </span>
               <span className="flex items-center gap-1.5">
                 Pass mark <strong>{exam.passing_score}%</strong>
+              </span>
+              <span className="flex items-center gap-1.5">
+                Attempts{' '}
+                <strong>
+                  {exam.allow_unlimited_attempts
+                    ? 'Unlimited'
+                    : exam.max_attempts === 1
+                      ? '1 (One-time)'
+                      : `${exam.max_attempts} max`}
+                </strong>
               </span>
             </div>
           </div>
@@ -407,7 +417,7 @@ export function ExamDetailManager({
             onClick={() => setActiveTab('questions')}
             className={`py-3 text-sm font-semibold border-b-2 transition-all flex items-center gap-2 ${
               activeTab === 'questions'
-                ? 'border-emerald-600 text-emerald-800'
+                ? 'border-[#1D4ED8] text-[#142B4D]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -419,7 +429,7 @@ export function ExamDetailManager({
             onClick={() => setActiveTab('preview')}
             className={`py-3 text-sm font-semibold border-b-2 transition-all flex items-center gap-2 ${
               activeTab === 'preview'
-                ? 'border-emerald-600 text-emerald-800'
+                ? 'border-[#1D4ED8] text-[#142B4D]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -431,7 +441,7 @@ export function ExamDetailManager({
             onClick={() => setActiveTab('settings')}
             className={`py-3 text-sm font-semibold border-b-2 transition-all flex items-center gap-2 ${
               activeTab === 'settings'
-                ? 'border-emerald-600 text-emerald-800'
+                ? 'border-[#1D4ED8] text-[#142B4D]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -467,7 +477,7 @@ export function ExamDetailManager({
 
           {questions.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
-              <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3">
+              <div className="w-12 h-12 rounded-full bg-blue-50 text-[#1D4ED8] flex items-center justify-center mx-auto mb-3">
                 <FileCheck className="h-6 w-6" />
               </div>
               <h3 className="text-base font-bold text-slate-900">No Questions Added Yet</h3>
@@ -626,7 +636,7 @@ export function ExamDetailManager({
         <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-6 max-w-4xl mx-auto">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-3">
             <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 mb-1">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-[#1D4ED8] border border-blue-200 mb-1">
                 Student Simulation Mode
               </div>
               <h2 className="text-xl font-bold text-slate-900">{exam.title}</h2>
@@ -641,7 +651,7 @@ export function ExamDetailManager({
                   type="checkbox"
                   checked={showAnswerKey}
                   onChange={(e) => setShowAnswerKey(e.target.checked)}
-                  className="rounded text-emerald-600 focus:ring-emerald-500 h-4 w-4 border-slate-300"
+                  className="rounded text-[#1D4ED8] focus:ring-[#1D4ED8] h-4 w-4 border-slate-300"
                 />
                 Show Answer Key
               </label>
@@ -684,7 +694,7 @@ export function ExamDetailManager({
                             }
                             className={`p-3 rounded-lg border text-sm flex items-center justify-between gap-3 cursor-pointer transition-all ${
                               isSelected
-                                ? 'border-emerald-600 bg-emerald-50/40 ring-1 ring-emerald-500'
+                                ? 'border-[#1D4ED8] bg-blue-50/60 ring-1 ring-[#1D4ED8]'
                                 : 'border-slate-200 hover:border-slate-300 bg-white'
                             } ${showAnswerKey && isCorrectKey ? 'border-emerald-500 bg-emerald-50/30' : ''}`}
                           >
@@ -692,7 +702,7 @@ export function ExamDetailManager({
                               <span
                                 className={`h-6 w-6 rounded-md font-mono text-xs font-bold flex items-center justify-center ${
                                   isSelected
-                                    ? 'bg-emerald-600 text-white'
+                                    ? 'bg-[#1D4ED8] text-white'
                                     : 'bg-slate-100 text-slate-700'
                                 }`}
                               >

@@ -335,13 +335,19 @@ async function runPhase3Tests() {
 
   const deptActions = fs.readFileSync(path.join(rootDir, 'src', 'actions', 'departments.ts'), 'utf8');
   assert(
-    deptActions.includes('.from(\'exams\')') && deptActions.includes('examination(s) exist'),
+    deptActions.includes('@/db/schema/mysql/exams') &&
+      deptActions.includes('.from(exams)') &&
+      deptActions.includes('eq(exams.departmentId') &&
+      deptActions.includes('examination(s) exist'),
     'deleteDepartment checks for associated examinations before allowing deletion'
   );
 
   const courseActions = fs.readFileSync(path.join(rootDir, 'src', 'actions', 'courses.ts'), 'utf8');
   assert(
-    courseActions.includes('.from(\'exams\')') && courseActions.includes('examination(s) reference this course'),
+    courseActions.includes('@/db/schema/mysql/exams') &&
+      courseActions.includes('.from(exams)') &&
+      courseActions.includes('eq(exams.courseId') &&
+      courseActions.includes('examination(s) reference this course'),
     'deleteCourse checks for associated examinations before allowing deletion'
   );
 

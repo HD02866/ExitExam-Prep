@@ -1,36 +1,32 @@
-import { createClient } from '@/lib/supabase/server';
-import { requireInstructor } from '@/lib/auth-helpers';
-import { ExamForm } from '@/components/exams/ExamForm';
-import type { Department, Course } from '@/types/database.types';
 import Link from 'next/link';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { courses } from '@/db/schema/mysql/academic';
+import { requireInstructor } from '@/lib/auth-helpers';
+import { getInstructorAssignedDepartments } from '@/lib/db/exams';
+import { mapCourseRow } from '@/lib/db/mappers';
+import { ExamForm } from '@/components/exams/ExamForm';
+import type { Course } from '@/types/database.types';
 import { ArrowLeft } from 'lucide-react';
+
+export const dynamic = 'force-dynamic';
 
 export default async function InstructorNewExamPage() {
   const { profile } = await requireInstructor();
-  const supabase = await createClient();
 
-  // Fetch only active departments assigned to this instructor
-  const { data: assignments } = await supabase
-    .from('instructor_departments')
-    .select('department:departments(*)')
-    .eq('instructor_id', profile.id);
-
-  const assignedDepartments = (assignments || [])
-    .map((a: any) => a.department)
-    .filter((d: any) => d && d.is_active) as Department[];
-
+  const allAssigned = await getInstructorAssignedDepartments(profile.id);
+  const assignedDepartments = allAssigned.filter((d) => d.is_active);
   const deptIds = assignedDepartments.map((d) => d.id);
 
-  let courses: Course[] = [];
+  let deptCourses: Course[] = [];
   if (deptIds.length > 0) {
-    const { data: coursesData } = await supabase
-      .from('courses')
-      .select('*')
-      .in('department_id', deptIds)
-      .eq('is_active', true)
-      .order('code');
+    const courseRows = await mysqlDb
+      .select()
+      .from(courses)
+      .where(and(inArray(courses.departmentId, deptIds), eq(courses.isActive, true)))
+      .orderBy(asc(courses.code));
 
-    courses = (coursesData || []) as Course[];
+    deptCourses = courseRows.map(mapCourseRow);
   }
 
   return (
@@ -53,7 +49,7 @@ export default async function InstructorNewExamPage() {
 
       <ExamForm
         departments={assignedDepartments}
-        courses={courses}
+        courses={deptCourses}
         isInstructor={true}
         basePath="/instructor/exams"
       />

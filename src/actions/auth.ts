@@ -1,140 +1,553 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { getCurrentProfile } from '@/lib/auth-helpers';
+import { and, eq, ne } from 'drizzle-orm';
+import { APIError } from 'better-auth/api';
+import { hashPassword, verifyPassword } from 'better-auth/crypto';
+import { auth } from '@/lib/auth';
+import {
+  getCurrentProfile,
+  getCurrentSession,
+  getCurrentUserAuthFlags,
+  requireAuth,
+} from '@/lib/auth-helpers';
+import {
+  EMAIL_REGEX,
+  checkChallengeRateLimits,
+  generatePersonalRecoveryCode,
+  hashRecoveryCode,
+  isValidUsername,
+  issueExistingUserEmailVerificationOtp,
+  issuePasswordResetChallenge,
+  issueReplacementRecoveryCode,
+  issueStudentRegistrationOtp,
+  normalizeEmail,
+  normalizeUsername,
+  resetPasswordWithRecoveryCodeChallenge,
+  verifyAndResetPassword,
+  verifyExistingUserEmailOtp,
+} from '@/lib/auth-challenges';
+import { isDuplicateKeyError } from '@/lib/db/errors';
+import { mysqlDb } from '@/db/mysql';
+import { account, authChallenges, recoveryCodes, session, user } from '@/db/schema/mysql/auth';
+import { departments, profiles } from '@/db/schema/mysql/academic';
 
 export interface AuthActionResult {
   success?: boolean;
+  configured?: boolean;
+  message?: string;
+  cooldownSeconds?: number;
+  expiresMinutes?: number;
+  recoveryCode?: string;
   error?: string;
   redirectTo?: string;
 }
 
-export async function registerStudent(prevState: AuthActionResult | null, formData: FormData): Promise<AuthActionResult> {
-  const fullName = formData.get('fullName')?.toString().trim();
-  const email = formData.get('email')?.toString().trim().toLowerCase();
-  const password = formData.get('password')?.toString();
+function getClientIpFromHeaders(): string | null {
+  // Only trust forwarding headers when deployed behind an explicitly trusted reverse proxy
+  // (e.g. Caddy / IIS / Nginx overwriting/appending peer IP on 127.0.0.1).
+  if (process.env.AUTH_TRUST_PROXY !== 'true') {
+    return null;
+  }
+  try {
+    const hdrs = headers();
+    const xRealIp = hdrs.get('x-real-ip')?.trim();
+    if (xRealIp) {
+      return xRealIp.slice(0, 64);
+    }
+    const xff = hdrs.get('x-forwarded-for');
+    if (xff) {
+      const hops = xff
+        .split(',')
+        .map((h) => h.trim())
+        .filter(Boolean);
+      const rightmost = hops.at(-1);
+      return rightmost ? rightmost.slice(0, 64) : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getAppBaseUrlFromHeaders(): string {
+  const configured = process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_APP_URL;
+  if (configured) return configured;
+  try {
+    const hdrs = headers();
+    const origin = hdrs.get('origin');
+    if (origin) return origin;
+  } catch {
+    // ignore outside request context
+  }
+  return 'http://localhost:3000';
+}
+
+export async function requestRegistrationOtp(formData: FormData): Promise<AuthActionResult> {
+  const fullName = formData.get('fullName')?.toString().trim() || '';
+  const rawEmail = formData.get('email')?.toString() || '';
+  const email = normalizeEmail(rawEmail);
+  const rawUsername = formData.get('username')?.toString().trim() || '';
   const departmentId = formData.get('departmentId')?.toString().trim() || null;
 
-  if (!fullName || !email || !password) {
-    return { error: 'Please provide your full name, university email, and password.' };
+  if (!fullName || !email) {
+    return { error: 'Please provide your full name and email address.' };
   }
 
-  if (password.length < 6) {
-    return { error: 'Password must be at least 6 characters long.' };
+  if (!EMAIL_REGEX.test(email)) {
+    return { error: 'Please provide a valid email address.' };
   }
 
-  const supabase = await createClient();
+  if (rawUsername && !isValidUsername(rawUsername)) {
+    return {
+      error:
+        'Username must be 3–30 characters using only letters, numbers, underscores, or dots.',
+    };
+  }
 
-  // Register user via Supabase Auth
-  // Notice: Role is NOT set from client input. Database trigger forces 'student'.
-  const { data, error } = await supabase.auth.signUp({
+  if (departmentId) {
+    const [dept] = await mysqlDb
+      .select({ id: departments.id, name: departments.name, isActive: departments.isActive })
+      .from(departments)
+      .where(eq(departments.id, departmentId))
+      .limit(1);
+
+    if (!dept) {
+      return { error: 'Selected academic department does not exist.' };
+    }
+    if (!dept.isActive) {
+      return { error: `Department "${dept.name}" is currently inactive.` };
+    }
+  }
+
+  return await issueStudentRegistrationOtp({
     email,
-    password,
-    options: {
-      data: {
-        full_name: fullName,
-        department_id: departmentId,
-      },
-    },
+    fullName,
+    username: rawUsername || undefined,
+    ipAddress: getClientIpFromHeaders(),
   });
+}
 
-  if (error) {
-    return { error: error.message };
+export async function registerStudent(
+  prevState: AuthActionResult | null,
+  formData: FormData
+): Promise<AuthActionResult> {
+  const fullName = formData.get('fullName')?.toString().trim() || '';
+  const email = normalizeEmail(formData.get('email')?.toString() || '');
+  const rawUsername = formData.get('username')?.toString().trim() || '';
+  const password = formData.get('password')?.toString() || '';
+  const departmentId = formData.get('departmentId')?.toString().trim() || null;
+  const requestedRole = formData.get('role')?.toString().trim().toLowerCase();
+
+  if (requestedRole && requestedRole !== 'student') {
+    return {
+      error:
+        'Public registration is strictly for students. Instructor and Admin accounts are provisioned directly by university administrators.',
+    };
   }
 
-  // If email confirmation is disabled or session is immediate
-  if (data.session) {
-    return { success: true, redirectTo: '/student' };
+  if (!fullName || !email || !password) {
+    return { error: 'Please provide your full name, email address, and password.' };
+  }
+
+  if (fullName.length < 2 || fullName.length > 255) {
+    return { error: 'Full name must be between 2 and 255 characters.' };
+  }
+
+  if (!EMAIL_REGEX.test(email)) {
+    return { error: 'Please provide a valid email address.' };
+  }
+
+  if (password.length < 6 || password.length > 128) {
+    return { error: 'Password must be between 6 and 128 characters long.' };
+  }
+
+  const normalizedUsername = rawUsername ? normalizeUsername(rawUsername) : null;
+  if (rawUsername && !isValidUsername(rawUsername)) {
+    return {
+      error:
+        'Username must be 3–30 characters using only letters, numbers, underscores, or dots.',
+    };
+  }
+
+  // Validate optional department before creating account
+  if (departmentId) {
+    const [dept] = await mysqlDb
+      .select({ id: departments.id, name: departments.name, isActive: departments.isActive })
+      .from(departments)
+      .where(eq(departments.id, departmentId))
+      .limit(1);
+
+    if (!dept) {
+      return { error: 'Selected academic department does not exist.' };
+    }
+
+    if (!dept.isActive) {
+      return { error: `Department "${dept.name}" is currently inactive.` };
+    }
+  }
+
+  const passwordHash = await hashPassword(password);
+  const newUserId = crypto.randomUUID();
+  const rawRecoveryCode = generatePersonalRecoveryCode();
+  const recoveryCodeHash = hashRecoveryCode(newUserId, rawRecoveryCode);
+  const ipAddress = getClientIpFromHeaders();
+
+  try {
+    await mysqlDb.transaction(async (tx) => {
+      const serverNow = new Date(Math.floor(Date.now() / 1000) * 1000);
+      const rate = await checkChallengeRateLimits({
+        tx,
+        purpose: 'student_register',
+        identifier: email,
+        ipAddress,
+        serverNow,
+        cooldownSecondsOverride: 0,
+        maxPerIdentifierOverride: 10,
+        maxPerIpOverride: 30,
+      });
+      if (!rate.allowed) {
+        throw new Error('RATE_LIMITED');
+      }
+
+      await tx.insert(authChallenges).values({
+        id: crypto.randomUUID(),
+        purpose: 'student_register',
+        identifier: email,
+        userId: null,
+        secretHash: crypto.randomUUID(),
+        attemptCount: 0,
+        maxAttempts: 5,
+        resendCount: rate.nextResendCount,
+        lastSentAt: serverNow,
+        expiresAt: serverNow,
+        usedAt: serverNow,
+        requestedIp: ipAddress,
+      });
+
+      const [existingEmail] = await tx
+        .select({ id: user.id })
+        .from(user)
+        .where(eq(user.email, email))
+        .limit(1);
+      if (existingEmail) {
+        throw new Error('ACCOUNT_EXISTS');
+      }
+
+      if (normalizedUsername) {
+        const [existingUsername] = await tx
+          .select({ id: user.id })
+          .from(user)
+          .where(eq(user.username, normalizedUsername))
+          .limit(1);
+        if (existingUsername) {
+          throw new Error('USERNAME_TAKEN');
+        }
+      }
+
+      await tx.insert(user).values({
+        id: newUserId,
+        name: fullName,
+        username: normalizedUsername,
+        displayUsername: rawUsername || null,
+        email,
+        emailVerified: false,
+        mustChangePassword: false,
+        image: null,
+      });
+
+      await tx.insert(account).values({
+        id: crypto.randomUUID(),
+        userId: newUserId,
+        accountId: newUserId,
+        providerId: 'credential',
+        password: passwordHash,
+      });
+
+      // Public registration strictly creates role = 'student' and accountStatus = 'active'.
+      await tx.insert(profiles).values({
+        id: newUserId,
+        fullName,
+        email,
+        role: 'student',
+        departmentId,
+        accountStatus: 'active',
+      });
+
+      // Store only HMAC hash of the single-use personal recovery code
+      await tx.insert(recoveryCodes).values({
+        id: crypto.randomUUID(),
+        userId: newUserId,
+        codeHash: recoveryCodeHash,
+        failedAttempts: 0,
+        maxAttempts: 5,
+      });
+    });
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === 'RATE_LIMITED') {
+      return { error: 'Too many registration requests. Please try again shortly.' };
+    }
+    if (err instanceof Error && err.message === 'ACCOUNT_EXISTS') {
+      return { error: 'An account with this email address already exists.' };
+    }
+    if (err instanceof Error && err.message === 'USERNAME_TAKEN') {
+      return { error: 'This username is already taken. Please choose another.' };
+    }
+    if (isDuplicateKeyError(err)) {
+      return { error: 'An account with this email or username already exists.' };
+    }
+    return { error: err instanceof Error ? err.message : 'Unable to complete registration.' };
+  }
+
+  try {
+    const signInResult = await auth.api.signInEmail({
+      body: { email, password },
+      headers: headers(),
+    });
+    if (signInResult?.token) {
+      return {
+        success: true,
+        recoveryCode: rawRecoveryCode,
+        redirectTo: '/student',
+      };
+    }
+  } catch {
+    // User created & recovery code saved; fall back cleanly to login redirect if auto-session fails
   }
 
   return {
     success: true,
-    error: undefined,
-    redirectTo: '/login?message=Registration+successful.+Please+log+in.',
+    recoveryCode: rawRecoveryCode,
+    redirectTo: '/login?message=Registration+complete.+Please+sign+in+with+your+credentials.',
   };
 }
 
-export async function loginUser(prevState: AuthActionResult | null, formData: FormData): Promise<AuthActionResult> {
-  const email = formData.get('email')?.toString().trim().toLowerCase();
-  const password = formData.get('password')?.toString();
+export async function loginUser(
+  prevState: AuthActionResult | null,
+  formData: FormData
+): Promise<AuthActionResult> {
+  const rawIdentifier =
+    formData.get('identifier')?.toString().trim() ||
+    formData.get('email')?.toString().trim() ||
+    '';
+  const password = formData.get('password')?.toString() || '';
 
-  if (!email || !password) {
-    return { error: 'Please enter your email and password.' };
+  if (!rawIdentifier || !password) {
+    return { error: 'Please enter your email or username and password.' };
   }
 
-  const supabase = await createClient();
+  const genericInvalidError =
+    'Invalid username, email, or password. Please check your credentials.';
 
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
+  try {
+    let signedInUserId: string | null = null;
 
-  if (error) {
-    return { error: 'Invalid email or password. Please check your credentials.' };
+    if (rawIdentifier.includes('@')) {
+      const email = normalizeEmail(rawIdentifier);
+      const signInResult = await auth.api.signInEmail({
+        body: { email, password },
+        headers: headers(),
+      });
+      signedInUserId = signInResult?.user?.id ?? null;
+    } else {
+      if (!isValidUsername(rawIdentifier)) {
+        return { error: genericInvalidError };
+      }
+      const signInResult = await auth.api.signInUsername({
+        body: {
+          username: normalizeUsername(rawIdentifier),
+          password,
+        },
+        headers: headers(),
+      });
+      signedInUserId = signInResult?.user?.id ?? null;
+    }
+
+    if (!signedInUserId) {
+      return { error: genericInvalidError };
+    }
+
+    // Fetch authoritative profile from MySQL for role & status
+    const [profile] = await mysqlDb
+      .select({
+        role: profiles.role,
+        accountStatus: profiles.accountStatus,
+      })
+      .from(profiles)
+      .where(eq(profiles.id, signedInUserId))
+      .limit(1);
+
+    if (!profile) {
+      await auth.api.signOut({ headers: headers() });
+      return { error: 'User profile not found. Please contact administration.' };
+    }
+
+    if (profile.accountStatus !== 'active') {
+      await auth.api.signOut({ headers: headers() });
+      return {
+        error: `Your account status is "${profile.accountStatus}". Access denied. Contact support.`,
+      };
+    }
+
+    const flags = await getCurrentUserAuthFlags(signedInUserId);
+    if (flags?.mustChangePassword) {
+      return { success: true, redirectTo: '/change-password?required=1' };
+    }
+
+    return { success: true, redirectTo: `/${profile.role}` };
+  } catch (err: unknown) {
+    if (err instanceof APIError) {
+      if (err.statusCode === 403) {
+        return { error: err.message };
+      }
+      return { error: genericInvalidError };
+    }
+    return { error: genericInvalidError };
   }
-
-  if (!data.user) {
-    return { error: 'Unable to retrieve user account.' };
-  }
-
-  // Fetch profile to verify role and status
-  const { data: profile, error: profileError } = await supabase
-    .from('profiles')
-    .select('role, account_status')
-    .eq('id', data.user.id)
-    .single();
-
-  if (profileError || !profile) {
-    await supabase.auth.signOut();
-    return { error: 'User profile not found. Please contact administration.' };
-  }
-
-  if (profile.account_status !== 'active') {
-    await supabase.auth.signOut();
-    return {
-      error: `Your account status is "${profile.account_status}". Access denied. Contact support.`,
-    };
-  }
-
-  const destination = `/${profile.role}`;
-  return { success: true, redirectTo: destination };
 }
 
 export async function logoutUser(): Promise<void> {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
+  try {
+    await auth.api.signOut({ headers: headers() });
+  } catch {
+    // Proceed cleanly to login even if session was already invalidated
+  }
   revalidatePath('/', 'layout');
   redirect('/login');
 }
 
-export async function requestPasswordReset(prevState: AuthActionResult | null, formData: FormData): Promise<AuthActionResult> {
-  const email = formData.get('email')?.toString().trim().toLowerCase();
+export async function requestPasswordReset(
+  prevState: AuthActionResult | null,
+  formData: FormData
+): Promise<AuthActionResult> {
+  const email = normalizeEmail(formData.get('email')?.toString() || '');
 
   if (!email) {
     return { error: 'Please provide your account email address.' };
   }
 
-  const supabase = await createClient();
-  const origin = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  return await issuePasswordResetChallenge({
+    email,
+    ipAddress: getClientIpFromHeaders(),
+    appBaseUrl: getAppBaseUrlFromHeaders(),
+  });
+}
 
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${origin}/auth/callback?next=/reset-password/confirm`,
+export async function resetPasswordWithToken(
+  prevState: AuthActionResult | null,
+  formData: FormData
+): Promise<AuthActionResult> {
+  const email = normalizeEmail(formData.get('email')?.toString() || '');
+  const token = formData.get('token')?.toString().trim() || '';
+  const password = formData.get('password')?.toString() || '';
+  const confirmPassword = formData.get('confirmPassword')?.toString() || '';
+
+  if (!email || !token || !password) {
+    return { error: 'Please enter your email, reset token, and new password.' };
+  }
+
+  if (confirmPassword && password !== confirmPassword) {
+    return { error: 'Password confirmation does not match.' };
+  }
+
+  const res = await verifyAndResetPassword({
+    email,
+    token,
+    newPassword: password,
   });
 
-  if (error) {
-    return { error: error.message };
+  if (!res.success) {
+    return { error: res.error || 'Invalid or expired password reset token.' };
   }
 
   return {
     success: true,
-    redirectTo: '/reset-password?sent=true',
+    message: 'Your password has been updated. Please sign in with your new credentials.',
   };
 }
 
+export async function resetPasswordWithRecoveryCode(
+  prevState: AuthActionResult | null,
+  formData: FormData
+): Promise<AuthActionResult> {
+  const identifier = formData.get('identifier')?.toString().trim() || '';
+  const recoveryCode = formData.get('recoveryCode')?.toString().trim() || '';
+  const password = formData.get('password')?.toString() || '';
+  const confirmPassword = formData.get('confirmPassword')?.toString() || '';
+
+  if (!identifier || !recoveryCode || !password) {
+    return {
+      error: 'Please enter your email or username, recovery code, and new password.',
+    };
+  }
+
+  if (confirmPassword && password !== confirmPassword) {
+    return { error: 'Password confirmation does not match.' };
+  }
+
+  const res = await resetPasswordWithRecoveryCodeChallenge({
+    identifier,
+    recoveryCode,
+    newPassword: password,
+    ipAddress: getClientIpFromHeaders(),
+  });
+
+  if (!res.success) {
+    return {
+      error:
+        res.error ||
+        'Invalid account credentials or recovery code. Please check your details.',
+    };
+  }
+
+  return {
+    success: true,
+    message:
+      'Your password has been reset and existing sessions were signed out. Your used recovery code is now invalid — generate a replacement recovery code in your profile after signing in.',
+  };
+}
+
+export async function regenerateOwnRecoveryCode(
+  prevState: AuthActionResult | null,
+  formData: FormData
+): Promise<AuthActionResult> {
+  try {
+    const { profile } = await requireAuth();
+    if (profile.role !== 'student') {
+      return {
+        error:
+          'Personal recovery codes are restricted to student accounts. Staff accounts use administrator password recovery.',
+      };
+    }
+
+    const currentPassword = formData.get('currentPassword')?.toString() || '';
+    const res = await issueReplacementRecoveryCode({
+      userId: profile.id,
+      currentPassword,
+    });
+
+    if (!res.success || !res.recoveryCode) {
+      return { error: res.error || 'Unable to generate a new recovery code.' };
+    }
+
+    revalidatePath('/student/profile', 'page');
+    return {
+      success: true,
+      recoveryCode: res.recoveryCode,
+      message:
+        'Replacement recovery code generated. Save this code now — any older recovery code is permanently invalidated.',
+    };
+  } catch (err: unknown) {
+    return {
+      error:
+        err instanceof Error ? err.message : 'Unable to generate a new recovery code.',
+    };
+  }
+}
+
 export async function updateStudentDepartment(departmentId: string): Promise<AuthActionResult> {
-  const supabase = await createClient();
   const profile = await getCurrentProfile();
 
   if (!profile) {
@@ -149,43 +562,51 @@ export async function updateStudentDepartment(departmentId: string): Promise<Aut
     return { error: 'Department selection is only applicable to students.' };
   }
 
-  // Verify that the requested department exists and is active
-  const { data: dept, error: deptError } = await supabase
-    .from('departments')
-    .select('id, name, is_active')
-    .eq('id', departmentId)
-    .single();
+  if (!departmentId) {
+    return { error: 'Please select a valid academic department.' };
+  }
 
-  if (deptError || !dept) {
+  const [dept] = await mysqlDb
+    .select({ id: departments.id, name: departments.name, isActive: departments.isActive })
+    .from(departments)
+    .where(eq(departments.id, departmentId))
+    .limit(1);
+
+  if (!dept) {
     return { error: 'Selected department does not exist.' };
   }
 
-  if (!dept.is_active) {
+  if (!dept.isActive) {
     return { error: `Cannot select "${dept.name}": Department is currently inactive.` };
   }
 
-  const { error } = await supabase
-    .from('profiles')
-    .update({ department_id: departmentId })
-    .eq('id', profile.id);
-
-  if (error) {
-    return { error: error.message };
-  }
+  await mysqlDb
+    .update(profiles)
+    .set({ departmentId })
+    .where(eq(profiles.id, profile.id));
 
   revalidatePath('/student', 'layout');
   return { success: true };
 }
 
-export async function updateOwnProfile(prevState: AuthActionResult | null, formData: FormData): Promise<AuthActionResult> {
+export async function updateOwnProfile(
+  prevState: AuthActionResult | null,
+  formData: FormData
+): Promise<AuthActionResult> {
   const fullName = formData.get('fullName')?.toString().trim();
+  const hasDepartmentField = formData.has('departmentId');
   const departmentId = formData.get('departmentId')?.toString().trim() || null;
+  const hasUsernameField = formData.has('username');
+  const rawUsername = formData.get('username')?.toString().trim() || '';
 
   if (!fullName) {
     return { error: 'Full name cannot be empty.' };
   }
 
-  const supabase = await createClient();
+  if (fullName.length < 2 || fullName.length > 255) {
+    return { error: 'Full name must be between 2 and 255 characters.' };
+  }
+
   const profile = await getCurrentProfile();
 
   if (!profile) {
@@ -196,34 +617,208 @@ export async function updateOwnProfile(prevState: AuthActionResult | null, formD
     return { error: `Account is ${profile.account_status}. Operation denied.` };
   }
 
-  const updatePayload: { full_name: string; department_id?: string | null } = {
-    full_name: fullName,
+  if (hasUsernameField && rawUsername) {
+    if (!isValidUsername(rawUsername)) {
+      return {
+        error:
+          'Username must be 3–30 characters using only letters, numbers, underscores, or dots.',
+      };
+    }
+    const [existingUsername] = await mysqlDb
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.username, normalizeUsername(rawUsername)))
+      .limit(1);
+    if (existingUsername && existingUsername.id !== profile.id) {
+      return { error: 'This username is already taken. Please choose another.' };
+    }
+  }
+
+  const updatePayload: { fullName: string; departmentId?: string | null } = {
+    fullName,
   };
 
-  // Only student can set department_id through own profile
-  if (profile.role === 'student' && departmentId) {
-    const { data: dept, error: deptError } = await supabase
-      .from('departments')
-      .select('id, name, is_active')
-      .eq('id', departmentId)
-      .single();
+  // Only student can set departmentId through own profile
+  if (profile.role === 'student' && hasDepartmentField) {
+    if (departmentId) {
+      const [dept] = await mysqlDb
+        .select({ id: departments.id, isActive: departments.isActive })
+        .from(departments)
+        .where(eq(departments.id, departmentId))
+        .limit(1);
 
-    if (deptError || !dept || !dept.is_active) {
-      return { error: 'Selected academic department is invalid or inactive.' };
+      if (!dept || !dept.isActive) {
+        return { error: 'Selected academic department is invalid or inactive.' };
+      }
+
+      updatePayload.departmentId = departmentId;
+    } else {
+      updatePayload.departmentId = null;
+    }
+  }
+
+  try {
+    await mysqlDb.transaction(async (tx) => {
+      await tx
+        .update(profiles)
+        .set(updatePayload)
+        .where(eq(profiles.id, profile.id));
+
+      const userUpdate: {
+        name: string;
+        username?: string | null;
+        displayUsername?: string | null;
+      } = { name: fullName };
+
+      if (hasUsernameField) {
+        userUpdate.username = rawUsername ? normalizeUsername(rawUsername) : null;
+        userUpdate.displayUsername = rawUsername || null;
+      }
+
+      await tx.update(user).set(userUpdate).where(eq(user.id, profile.id));
+    });
+  } catch (err: unknown) {
+    if (isDuplicateKeyError(err)) {
+      return { error: 'This username is already taken. Please choose another.' };
+    }
+    return { error: 'Unable to save profile updates.' };
+  }
+
+  revalidatePath(`/${profile.role}`, 'layout');
+  revalidatePath(`/${profile.role}/profile`, 'page');
+  revalidatePath('/admin/users');
+  return { success: true };
+}
+
+export async function completeRequiredPasswordChange(
+  prevState: AuthActionResult | null,
+  formData: FormData
+): Promise<AuthActionResult> {
+  try {
+    const { user: currentUser, profile } = await requireAuth({
+      allowPendingPasswordChange: true,
+    });
+    const sessionData = await getCurrentSession();
+    const flags = await getCurrentUserAuthFlags(currentUser.id);
+    const wasForcedChange = Boolean(flags?.mustChangePassword);
+
+    const currentPassword = formData.get('currentPassword')?.toString() || '';
+    const newPassword = formData.get('newPassword')?.toString() || '';
+    const confirmPassword = formData.get('confirmPassword')?.toString() || '';
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      return { error: 'Please complete all password fields.' };
     }
 
-    updatePayload.department_id = departmentId;
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      return { error: 'New password must be between 6 and 128 characters long.' };
+    }
+
+    if (newPassword !== confirmPassword) {
+      return { error: 'New password and confirmation do not match.' };
+    }
+
+    if (newPassword === currentPassword) {
+      return {
+        error: wasForcedChange
+          ? 'Please choose a new password that differs from your temporary password.'
+          : 'Please choose a new password that differs from your current password.',
+      };
+    }
+
+    const [credAccount] = await mysqlDb
+      .select({ id: account.id, password: account.password })
+      .from(account)
+      .where(and(eq(account.userId, currentUser.id), eq(account.providerId, 'credential')))
+      .limit(1);
+
+    if (!credAccount?.password) {
+      return { error: 'Credential record not found. Please contact an administrator.' };
+    }
+
+    const validCurrent = await verifyPassword({
+      hash: credAccount.password,
+      password: currentPassword,
+    });
+
+    if (!validCurrent) {
+      return {
+        error: wasForcedChange
+          ? 'Current temporary password is incorrect.'
+          : 'Current password is incorrect.',
+      };
+    }
+
+    const newHash = await hashPassword(newPassword);
+
+    await mysqlDb.transaction(async (tx) => {
+      await tx
+        .update(account)
+        .set({ password: newHash })
+        .where(eq(account.id, credAccount.id));
+
+      await tx
+        .update(user)
+        .set({ mustChangePassword: false })
+        .where(eq(user.id, currentUser.id));
+
+      if (sessionData?.session?.id) {
+        await tx
+          .delete(session)
+          .where(
+            and(eq(session.userId, currentUser.id), ne(session.id, sessionData.session.id))
+          );
+      }
+    });
+
+    revalidatePath('/', 'layout');
+    return {
+      success: true,
+      message: 'Your personal password has been updated.',
+      redirectTo: `/${profile.role}`,
+    };
+  } catch (err: unknown) {
+    return {
+      error: err instanceof Error ? err.message : 'Unable to update password.',
+    };
   }
+}
 
-  const { error } = await supabase
-    .from('profiles')
-    .update(updatePayload)
-    .eq('id', profile.id);
-
-  if (error) {
-    return { error: error.message };
+export async function requestOwnEmailVerification(): Promise<AuthActionResult> {
+  try {
+    const { profile } = await requireAuth();
+    return await issueExistingUserEmailVerificationOtp({
+      userId: profile.id,
+      ipAddress: getClientIpFromHeaders(),
+    });
+  } catch (err: unknown) {
+    return {
+      error:
+        err instanceof Error ? err.message : 'Unable to send verification code.',
+    };
   }
+}
 
-  revalidatePath(`/${profile.role}/profile`, 'page');
-  return { success: true };
+export async function confirmOwnEmailVerification(otp: string): Promise<AuthActionResult> {
+  try {
+    const { profile } = await requireAuth();
+    const res = await verifyExistingUserEmailOtp({
+      userId: profile.id,
+      otp,
+    });
+    if (!res.valid) {
+      return { error: res.error || 'Invalid or expired verification code.' };
+    }
+    revalidatePath(`/${profile.role}/profile`, 'page');
+    revalidatePath('/admin/users');
+    return {
+      success: true,
+      message: 'Your email address is now verified.',
+    };
+  } catch (err: unknown) {
+    return {
+      error:
+        err instanceof Error ? err.message : 'Unable to verify email code.',
+    };
+  }
 }

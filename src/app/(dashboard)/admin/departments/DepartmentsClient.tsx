@@ -167,7 +167,7 @@ export function DepartmentsClient({ initialDepartments }: DepartmentsClientProps
             placeholder="Search departments by code or title..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
           />
         </div>
         <div className="text-xs text-slate-500 font-medium">
@@ -316,7 +316,7 @@ export function DepartmentsClient({ initialDepartments }: DepartmentsClientProps
               name="description"
               rows={3}
               placeholder="Outline the scope, specializations, and degree curricula..."
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
             />
           </div>
 
@@ -366,7 +366,7 @@ export function DepartmentsClient({ initialDepartments }: DepartmentsClientProps
                 name="description"
                 rows={3}
                 defaultValue={selectedDept.description || ''}
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
               />
             </div>
 
@@ -377,7 +377,7 @@ export function DepartmentsClient({ initialDepartments }: DepartmentsClientProps
                 name="isActive"
                 value="true"
                 defaultChecked={selectedDept.is_active}
-                className="h-4 w-4 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300"
+                className="h-4 w-4 rounded text-[#1D4ED8] focus:ring-[#1D4ED8] border-slate-300"
               />
               <label htmlFor="edit-is-active" className="text-sm font-medium text-slate-700">
                 Department is active (visible to students and faculty)

@@ -53,7 +53,7 @@ export function ActivityLogsClient({ logs }: ActivityLogsClientProps) {
       case 'user':
         return <User className="h-4 w-4 text-blue-600" />;
       case 'department':
-        return <Building2 className="h-4 w-4 text-emerald-600" />;
+        return <Building2 className="h-4 w-4 text-[#1D4ED8]" />;
       case 'course':
         return <BookOpen className="h-4 w-4 text-purple-600" />;
       case 'instructor_assignment':
@@ -64,16 +64,21 @@ export function ActivityLogsClient({ logs }: ActivityLogsClientProps) {
   };
 
   const getActionBadge = (actionType: string) => {
-    if (actionType.includes('delete') || actionType.includes('remove') || actionType.includes('suspend')) {
-      return <Badge variant="danger">{actionType.replace('_', ' ')}</Badge>;
+    if (
+      actionType.includes('delete') ||
+      actionType.includes('remove') ||
+      actionType.includes('suspend') ||
+      actionType.includes('terminated')
+    ) {
+      return <Badge variant="danger">{actionType.replace(/_/g, ' ')}</Badge>;
     }
     if (actionType.includes('create') || actionType.includes('assign') || actionType.includes('activate')) {
-      return <Badge variant="success">{actionType.replace('_', ' ')}</Badge>;
+      return <Badge variant="success">{actionType.replace(/_/g, ' ')}</Badge>;
     }
     if (actionType.includes('deactivate')) {
-      return <Badge variant="warning">{actionType.replace('_', ' ')}</Badge>;
+      return <Badge variant="warning">{actionType.replace(/_/g, ' ')}</Badge>;
     }
-    return <Badge variant="info">{actionType.replace('_', ' ')}</Badge>;
+    return <Badge variant="info">{actionType.replace(/_/g, ' ')}</Badge>;
   };
 
   return (
@@ -83,11 +88,11 @@ export function ActivityLogsClient({ logs }: ActivityLogsClientProps) {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Administrative Activity Logs</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Immutable, cryptographic audit trail of all governance operations across ExitExam Prep
+            Immutable, cryptographic audit trail of all governance operations across Exam Prep
           </p>
         </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
-          <Shield className="h-4 w-4 text-emerald-600" />
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-xs font-semibold text-[#142B4D]">
+          <Shield className="h-4 w-4 text-[#1D4ED8]" />
           Audit Protection Active
         </div>
       </div>
@@ -101,7 +106,7 @@ export function ActivityLogsClient({ logs }: ActivityLogsClientProps) {
             placeholder="Search by admin, action, or details..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-500"
+            className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
           />
         </div>
 
@@ -113,19 +118,22 @@ export function ActivityLogsClient({ logs }: ActivityLogsClientProps) {
           <select
             value={entityFilter}
             onChange={(e) => setEntityFilter(e.target.value)}
-            className="text-xs rounded-lg border border-slate-300 py-1.5 px-2.5 bg-white text-slate-700 focus:outline-none focus:border-emerald-500"
+            className="text-xs rounded-lg border border-slate-300 py-1.5 px-2.5 bg-white text-slate-700 focus:outline-none focus:border-[#1D4ED8]"
           >
             <option value="all">All Entities</option>
             <option value="user">Users</option>
             <option value="department">Departments</option>
             <option value="course">Courses</option>
             <option value="instructor_assignment">Instructor Pairings</option>
+            <option value="exam">Exams</option>
+            <option value="question">Questions</option>
+            <option value="exam_attempt">Exam Attempts</option>
           </select>
 
           <select
             value={actionFilter}
             onChange={(e) => setActionFilter(e.target.value)}
-            className="text-xs rounded-lg border border-slate-300 py-1.5 px-2.5 bg-white text-slate-700 focus:outline-none focus:border-emerald-500"
+            className="text-xs rounded-lg border border-slate-300 py-1.5 px-2.5 bg-white text-slate-700 focus:outline-none focus:border-[#1D4ED8]"
           >
             <option value="all">All Actions</option>
             <option value="user_create">User Create</option>
@@ -145,6 +153,7 @@ export function ActivityLogsClient({ logs }: ActivityLogsClientProps) {
             <option value="course_delete">Course Delete</option>
             <option value="instructor_assign">Instructor Assign</option>
             <option value="instructor_remove">Instructor Remove</option>
+            <option value="exam_attempt_terminated">Attempt Terminated</option>
           </select>
         </div>
       </div>
@@ -286,7 +295,7 @@ export function ActivityLogsClient({ logs }: ActivityLogsClientProps) {
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
                 Audit Payload (Non-Sensitive Context)
               </label>
-              <pre className="p-4 rounded-xl bg-slate-900 text-emerald-400 text-xs font-mono overflow-x-auto max-h-64 leading-relaxed border border-slate-800">
+              <pre className="p-4 rounded-xl bg-[#0F1F3A] text-sky-300 text-xs font-mono overflow-x-auto max-h-64 leading-relaxed border border-[#1E3A63]">
                 {JSON.stringify(selectedLog.details, null, 2)}
               </pre>
             </div>

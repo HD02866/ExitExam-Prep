@@ -11,6 +11,14 @@ export type AccountStatus = 'active' | 'inactive' | 'suspended';
 export type ExamType = 'exit_exam' | 'course_exam';
 export type ExamStatus = 'draft' | 'published' | 'archived';
 export type OptionKey = 'A' | 'B' | 'C' | 'D';
+export type AttemptStatus = 'in_progress' | 'submitted' | 'expired' | 'terminated';
+export type IntegrityStatus = 'clean' | 'warned' | 'flagged_review' | 'auto_submitted' | 'terminated';
+export type ViolationEventType =
+  | 'fullscreen_exit'
+  | 'tab_hidden'
+  | 'window_blur'
+  | 'navigation_attempt'
+  | 'fullscreen_denied';
 
 export interface Database {
   public: {
@@ -210,6 +218,7 @@ export interface Database {
           duration_minutes: number;
           total_questions: number;
           max_attempts: number;
+          allow_unlimited_attempts: boolean;
           passing_score: number;
           status: ExamStatus;
           created_by: string;
@@ -227,6 +236,7 @@ export interface Database {
           duration_minutes: number;
           total_questions?: number;
           max_attempts?: number;
+          allow_unlimited_attempts?: boolean;
           passing_score?: number;
           status?: ExamStatus;
           created_by: string;
@@ -244,6 +254,7 @@ export interface Database {
           duration_minutes?: number;
           total_questions?: number;
           max_attempts?: number;
+          allow_unlimited_attempts?: boolean;
           passing_score?: number;
           status?: ExamStatus;
           created_by?: string;
@@ -353,6 +364,133 @@ export interface Database {
           }
         ];
       };
+      exam_attempts: {
+        Row: {
+          id: string;
+          exam_id: string;
+          student_id: string;
+          attempt_number: number;
+          status: AttemptStatus;
+          started_at: string;
+          deadline_at: string;
+          submitted_at: string | null;
+          earned_marks: number | null;
+          max_marks: number | null;
+          percentage: number | null;
+          passed: boolean | null;
+          violation_count: number;
+          integrity_status: IntegrityStatus;
+          termination_reason: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          exam_id: string;
+          student_id: string;
+          attempt_number: number;
+          status?: AttemptStatus;
+          started_at?: string;
+          deadline_at: string;
+          submitted_at?: string | null;
+          earned_marks?: number | null;
+          max_marks?: number | null;
+          percentage?: number | null;
+          passed?: boolean | null;
+          violation_count?: number;
+          integrity_status?: IntegrityStatus;
+          termination_reason?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          exam_id?: string;
+          student_id?: string;
+          attempt_number?: number;
+          status?: AttemptStatus;
+          started_at?: string;
+          deadline_at?: string;
+          submitted_at?: string | null;
+          earned_marks?: number | null;
+          max_marks?: number | null;
+          percentage?: number | null;
+          passed?: boolean | null;
+          violation_count?: number;
+          integrity_status?: IntegrityStatus;
+          termination_reason?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "exam_attempts_exam_id_exams_id_fk";
+            columns: ["exam_id"];
+            isOneToOne: false;
+            referencedRelation: "exams";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "exam_attempts_student_id_profiles_id_fk";
+            columns: ["student_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
+      student_answers: {
+        Row: {
+          id: string;
+          attempt_id: string;
+          question_id: string;
+          selected_option_id: string | null;
+          selected_option_key: OptionKey | null;
+          saved_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          attempt_id: string;
+          question_id: string;
+          selected_option_id?: string | null;
+          selected_option_key?: OptionKey | null;
+          saved_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          attempt_id?: string;
+          question_id?: string;
+          selected_option_id?: string | null;
+          selected_option_key?: OptionKey | null;
+          saved_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "student_answers_attempt_id_exam_attempts_id_fk";
+            columns: ["attempt_id"];
+            isOneToOne: false;
+            referencedRelation: "exam_attempts";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "student_answers_question_id_questions_id_fk";
+            columns: ["question_id"];
+            isOneToOne: false;
+            referencedRelation: "questions";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "student_answers_selected_option_id_question_options_id_fk";
+            columns: ["selected_option_id"];
+            isOneToOne: false;
+            referencedRelation: "question_options";
+            referencedColumns: ["id"];
+          }
+        ];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -391,9 +529,152 @@ export type AdminActivityLog = Database['public']['Tables']['admin_activity_logs
 export type Exam = Database['public']['Tables']['exams']['Row'];
 export type Question = Database['public']['Tables']['questions']['Row'];
 export type QuestionOption = Database['public']['Tables']['question_options']['Row'];
+export type ExamAttempt = Database['public']['Tables']['exam_attempts']['Row'];
+export type StudentAnswer = Database['public']['Tables']['student_answers']['Row'];
+
+export interface StudentQuestionFlag {
+  id: string;
+  attempt_id: string;
+  question_id: string;
+  created_at: string;
+}
+
+export interface ExamViolationEvent {
+  id: string;
+  attempt_id: string;
+  student_id: string;
+  event_type: ViolationEventType;
+  client_event_id: string;
+  details: string | null;
+  occurred_at: string;
+}
+
+export interface IntegrityPolicySummary {
+  warnThreshold: number;
+  reviewThreshold: number;
+  autoSubmitThreshold: number;
+}
 
 export interface QuestionWithOptions extends Question {
   options: QuestionOption[];
+}
+
+export interface StudentSafeOption {
+  id: string;
+  option_key: OptionKey;
+  option_text: string;
+}
+
+export interface StudentSafeQuestion {
+  id: string;
+  exam_id: string;
+  question_text: string;
+  question_order: number;
+  points: number;
+  options: StudentSafeOption[];
+}
+
+export interface StudentAvailableExam {
+  id: string;
+  title: string;
+  description: string | null;
+  department_id: string;
+  department_code: string;
+  department_name: string;
+  exam_type: ExamType;
+  course_id: string | null;
+  course_code: string | null;
+  course_title: string | null;
+  exam_year: number;
+  duration_minutes: number;
+  total_questions: number;
+  max_attempts: number;
+  allow_unlimited_attempts: boolean;
+  authorized_extra_attempts: number;
+  effective_max_attempts: number;
+  passing_score: number;
+  attempts_used: number;
+  in_progress_attempt_id: string | null;
+  latest_attempt_id: string | null;
+  latest_attempt_status: AttemptStatus | null;
+  latest_attempt_date?: string | null;
+  latest_percentage: number | null;
+  latest_passed: boolean | null;
+  can_start: boolean;
+  availability_status: 'available' | 'in_progress' | 'completed' | 'attempts_exhausted';
+}
+
+export interface ExamAttemptWithExam extends ExamAttempt {
+  exam_title: string;
+  exam_type: ExamType;
+  exam_year: number;
+  duration_minutes: number;
+  total_questions: number;
+  passing_score: number;
+  max_attempts: number;
+  allow_unlimited_attempts: boolean;
+  department_code: string | null;
+  department_name: string | null;
+  course_code: string | null;
+  course_title: string | null;
+  answered_count: number;
+}
+
+export interface ExamRetakeAuthorization {
+  id: string;
+  exam_id: string;
+  student_id: string;
+  source_attempt_id: string | null;
+  authorized_by: string | null;
+  authorized_by_name: string;
+  authorized_by_email: string;
+  authorized_by_role: 'admin' | 'instructor';
+  additional_attempts: number;
+  reason: string;
+  revoked_at: string | null;
+  revoked_by: string | null;
+  revoked_by_name: string | null;
+  revoked_by_email: string | null;
+  revocation_reason: string | null;
+  created_at: string;
+}
+
+export type ConversationCategory = 'examination' | 'technical_support' | 'account' | 'general';
+export type ConversationStatus = 'open' | 'closed';
+export type ConversationRecipientType = 'instructor' | 'admin';
+
+export interface SafeExamRoomOption {
+  key: OptionKey;
+  text: string;
+}
+
+export interface SafeExamRoomQuestion {
+  order: number;
+  points: number;
+  text: string;
+  options: SafeExamRoomOption[];
+}
+
+export interface SafeExamRoomSession {
+  examTitle: string;
+  examTypeLabel: string;
+  departmentLabel: string;
+  courseLabel: string | null;
+  attemptNumber: number;
+  studentName: string;
+  remainingMs: number;
+  warningLevel: 'none' | 'warning_1' | 'final_warning_2';
+  questions: SafeExamRoomQuestion[];
+  initialAnswers: Record<number, OptionKey>;
+  initialFlaggedOrders: number[];
+}
+
+export interface AdminManagedUser extends Profile {
+  username: string | null;
+  email_verified: boolean;
+  must_change_password: boolean;
+  department?: { name: string; code: string } | null;
+  assigned_departments?: Array<{ id: string; name: string; code: string }>;
 }
 
 export interface ExamWithDetails extends Exam {

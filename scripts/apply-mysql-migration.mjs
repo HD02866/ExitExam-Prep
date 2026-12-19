@@ -5,10 +5,13 @@ import { config } from 'dotenv';
 
 config({ path: '.env.local' });
 
-const url = process.env.MYSQL_DATABASE_URL;
-if (!url) { console.error('❌ MYSQL_DATABASE_URL not set'); process.exit(1); }
+const rawUrl = process.env.MYSQL_DATABASE_URL;
+if (!rawUrl) { console.error('❌ MYSQL_DATABASE_URL not set'); process.exit(1); }
 
-const conn = await createConnection(url);
+const targetDb = process.argv[2];
+const url = targetDb ? (() => { const u = new URL(rawUrl); u.pathname = `/${targetDb}`; return u.toString(); })() : rawUrl;
+
+const conn = await createConnection({ uri: url, connectTimeout: 30000 });
 
 // Safety check: abort if tables already exist
 const [tables] = await conn.query('SHOW TABLES');

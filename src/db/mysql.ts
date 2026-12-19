@@ -30,10 +30,12 @@ function createMySqlPool(): Pool {
 
   const poolOptions: PoolOptions = {
     uri: connectionUri,
+    timezone: 'Z',
     waitForConnections: true,
     connectionLimit: parseInt(process.env.MYSQL_POOL_MAX || '10', 10),
     maxIdle: parseInt(process.env.MYSQL_POOL_MAX || '10', 10),
     idleTimeout: 30000,
+    connectTimeout: 10000,
     queueLimit: 0,
     enableKeepAlive: true,
     keepAliveInitialDelay: 10000,
@@ -50,7 +52,15 @@ function createMySqlPool(): Pool {
     poolOptions.ssl = { rejectUnauthorized: false };
   }
 
-  return mysql.createPool(poolOptions);
+  const pool = mysql.createPool(poolOptions);
+  const rawPool = (pool as unknown as { pool?: { on?: (ev: string, cb: (conn: { query: (sql: string) => void }) => void) => void } }).pool;
+  if (rawPool?.on) {
+    rawPool.on('connection', (connection) => {
+      connection.query("SET time_zone = '+00:00'");
+    });
+  }
+
+  return pool;
 }
 
 // In development, preserve pool instance across Hot Module Reloads (HMR)

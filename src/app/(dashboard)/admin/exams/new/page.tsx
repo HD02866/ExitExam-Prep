@@ -1,21 +1,32 @@
-import { createClient } from '@/lib/supabase/server';
-import { requireAdmin } from '@/lib/auth-helpers';
-import { ExamForm } from '@/components/exams/ExamForm';
-import type { Department, Course } from '@/types/database.types';
 import Link from 'next/link';
+import { asc, eq } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { courses, departments } from '@/db/schema/mysql/academic';
+import { requireAdmin } from '@/lib/auth-helpers';
+import { mapCourseRow, mapDepartmentRow } from '@/lib/db/mappers';
+import { ExamForm } from '@/components/exams/ExamForm';
 import { ArrowLeft } from 'lucide-react';
+
+export const dynamic = 'force-dynamic';
 
 export default async function AdminNewExamPage() {
   await requireAdmin();
-  const supabase = await createClient();
 
-  const [{ data: deptsData }, { data: coursesData }] = await Promise.all([
-    supabase.from('departments').select('*').eq('is_active', true).order('name'),
-    supabase.from('courses').select('*').eq('is_active', true).order('code'),
+  const [deptRows, courseRows] = await Promise.all([
+    mysqlDb
+      .select()
+      .from(departments)
+      .where(eq(departments.isActive, true))
+      .orderBy(asc(departments.name)),
+    mysqlDb
+      .select()
+      .from(courses)
+      .where(eq(courses.isActive, true))
+      .orderBy(asc(courses.code)),
   ]);
 
-  const departments = (deptsData || []) as Department[];
-  const courses = (coursesData || []) as Course[];
+  const mappedDepartments = deptRows.map(mapDepartmentRow);
+  const mappedCourses = courseRows.map(mapCourseRow);
 
   return (
     <div className="space-y-6">
@@ -36,8 +47,8 @@ export default async function AdminNewExamPage() {
       </div>
 
       <ExamForm
-        departments={departments}
-        courses={courses}
+        departments={mappedDepartments}
+        courses={mappedCourses}
         isInstructor={false}
         basePath="/admin/exams"
       />

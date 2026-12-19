@@ -1,27 +1,31 @@
-import { createClient } from '@/lib/supabase/server';
+import { asc, desc } from 'drizzle-orm';
+import { mysqlDb } from '@/db/mysql';
+import { departments } from '@/db/schema/mysql/academic';
+import { exams } from '@/db/schema/mysql/exams';
 import { requireAdmin } from '@/lib/auth-helpers';
+import { hydrateExamsWithDetails } from '@/lib/db/exams';
+import { mapDepartmentRow } from '@/lib/db/mappers';
 import { ExamsListClient } from '@/components/exams/ExamsListClient';
-import type { ExamWithDetails, Department } from '@/types/database.types';
+
+export const dynamic = 'force-dynamic';
 
 export default async function AdminExamsPage() {
   await requireAdmin();
-  const supabase = await createClient();
 
-  const [{ data: examsData }, { data: deptsData }] = await Promise.all([
-    supabase
-      .from('exams')
-      .select('*, department:departments(*), course:courses(*)')
-      .order('created_at', { ascending: false }),
-    supabase.from('departments').select('*').order('name'),
+  const [examRows, deptRows] = await Promise.all([
+    mysqlDb.select().from(exams).orderBy(desc(exams.createdAt)),
+    mysqlDb.select().from(departments).orderBy(asc(departments.name)),
   ]);
 
-  const exams = (examsData || []) as ExamWithDetails[];
-  const departments = (deptsData || []) as Department[];
+  const [hydratedExams, mappedDepartments] = await Promise.all([
+    hydrateExamsWithDetails(examRows),
+    Promise.resolve(deptRows.map(mapDepartmentRow)),
+  ]);
 
   return (
     <ExamsListClient
-      initialExams={exams}
-      departments={departments}
+      initialExams={hydratedExams}
+      departments={mappedDepartments}
       isInstructor={false}
       basePath="/admin/exams"
     />
