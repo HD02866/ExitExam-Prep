@@ -58,7 +58,8 @@ export interface LogAdminActivityParams {
     | 'exam'
     | 'question'
     | 'exam_attempt'
-    | 'conversation';
+    | 'conversation'
+    | 'contact_submission';
   entityId?: string | null;
   details?: Record<string, unknown>;
 }

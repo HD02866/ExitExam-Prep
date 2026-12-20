@@ -54,10 +54,10 @@ export function LoginForm() {
   }
 
   return (
-    <div className="bg-white py-8 px-6 shadow-sm border border-slate-200 rounded-2xl sm:px-10">
+    <div className="bg-white/95 backdrop-blur-xs py-8 px-6 shadow-md border border-slate-200/90 rounded-2xl sm:px-10">
       <div className="mb-6">
-        <h2 className="text-xl font-bold text-slate-900">Sign in to your account</h2>
-        <p className="text-xs text-slate-500 mt-1">
+        <h2 className="text-2xl font-bold text-[#142B4D] tracking-tight">Sign in to your account</h2>
+        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
           Access your exams, courses, and department resources
         </p>
       </div>

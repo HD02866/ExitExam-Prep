@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { Navbar } from './Navbar';
+import { Footer } from './Footer';
 import { useExamTheme } from '@/components/exams/ExamRoomTheme';
 import type { Profile } from '@/types/database.types';
 
@@ -45,6 +46,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ profile, childre
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {children}
         </main>
+        <Footer />
       </div>
     </div>
   );

@@ -16,6 +16,7 @@ import {
   ClipboardCheck,
   Award,
   MessageSquare,
+  Mail,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -49,6 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { href: '/admin/exams', label: 'Examinations', icon: ClipboardCheck },
     { href: '/admin/integrity', label: 'Integrity & Retakes', icon: ShieldAlert },
     { href: '/admin/messages', label: 'Messages', icon: MessageSquare },
+    { href: '/admin/contact', label: 'Contact Inquiries', icon: Mail },
     { href: '/admin/users', label: 'User Accounts', icon: Users },
     { href: '/admin/departments', label: 'Departments', icon: Building2 },
     { href: '/admin/courses', label: 'Courses', icon: BookOpen },
