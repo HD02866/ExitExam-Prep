@@ -89,15 +89,6 @@ export function LoginForm() {
           required
         />
 
-        <div className="flex items-center justify-between text-xs pt-1">
-          <Link
-            href="/reset-password"
-            className="font-medium text-[#1D4ED8] hover:text-[#1E40AF] transition-colors"
-          >
-            Forgot your password?
-          </Link>
-        </div>
-
         <Button
           type="submit"
           variant="primary"
@@ -108,16 +99,36 @@ export function LoginForm() {
           <LogIn className="h-4 w-4 mr-2" />
           Sign In
         </Button>
+
+        <div className="flex items-center justify-center text-xs pt-2">
+          <Link
+            href="/reset-password"
+            className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] hover:underline transition-colors"
+          >
+            Forgot your password?
+          </Link>
+        </div>
       </form>
 
-      <div className="mt-8 border-t border-slate-100 pt-6 text-center text-xs text-slate-600">
-        <span>Are you a university student without an account? </span>
-        <Link
-          href="/register"
-          className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1"
-        >
-          Register here <ArrowRight className="h-3 w-3" />
-        </Link>
+      <div className="mt-6 border-t border-slate-100 pt-5 text-center space-y-2.5 text-xs text-slate-600">
+        <div>
+          <span>Are you a university student without an account? </span>
+          <Link
+            href="/register"
+            className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1 hover:underline"
+          >
+            Register here <ArrowRight className="h-3 w-3" />
+          </Link>
+        </div>
+        <p className="text-xs text-slate-600">
+          Need help?{' '}
+          <Link
+            href="/#contact"
+            className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] hover:underline transition-colors"
+          >
+            Contact us
+          </Link>
+        </p>
       </div>
     </div>
   );

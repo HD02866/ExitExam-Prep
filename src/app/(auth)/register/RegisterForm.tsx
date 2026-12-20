@@ -229,14 +229,25 @@ export function RegisterForm({ departments }: RegisterFormProps) {
             </Button>
           </form>
 
-          <div className="mt-8 border-t border-slate-100 pt-6 text-center text-xs text-slate-600">
-            <span>Already have an account? </span>
-            <Link
-              href="/login"
-              className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1"
-            >
-              <ArrowLeft className="h-3 w-3" /> Back to Sign In
-            </Link>
+          <div className="mt-6 border-t border-slate-100 pt-5 text-center space-y-2.5 text-xs text-slate-600">
+            <div>
+              <span>Already have an account? </span>
+              <Link
+                href="/login"
+                className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1 hover:underline"
+              >
+                <ArrowLeft className="h-3 w-3" /> Back to Sign In
+              </Link>
+            </div>
+            <p className="text-xs text-slate-600">
+              Need help?{' '}
+              <Link
+                href="/#contact"
+                className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] hover:underline transition-colors"
+              >
+                Contact us
+              </Link>
+            </p>
           </div>
         </>
       ) : (

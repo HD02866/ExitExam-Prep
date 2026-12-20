@@ -127,7 +127,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               const isActive =
                 item.href === `/${profile.role}`
                   ? pathname === item.href
-                  : pathname.startsWith(item.href);
+                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
 
               return (
                 <Link
@@ -135,16 +135,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   href={item.href}
                   onClick={onClose}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all ${
+                  className={`group flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm border transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1D4ED8] ${
                     isActive
-                      ? 'bg-blue-50 text-[#1D4ED8] font-semibold border border-blue-200/80 shadow-xs'
-                      : 'font-medium text-slate-700 hover:bg-slate-50 hover:text-[#142B4D] border border-transparent hover:border-slate-200/70'
+                      ? 'sidebar-nav-active bg-[#1D4ED8] text-white font-bold border-[#1D4ED8] shadow-sm'
+                      : 'sidebar-nav-inactive font-semibold text-slate-700 hover:bg-blue-50 hover:text-[#1D4ED8] border-transparent hover:border-blue-200'
                   }`}
                 >
                   <Icon
                     aria-hidden="true"
-                    className={`h-4 w-4 shrink-0 ${
-                      isActive ? 'text-[#1D4ED8]' : 'text-slate-400 group-hover:text-slate-600'
+                    className={`h-[18px] w-[18px] shrink-0 transition-colors ${
+                      isActive
+                        ? 'text-white stroke-[2.25]'
+                        : 'text-slate-500 stroke-[2] group-hover:text-[#1D4ED8]'
                     }`}
                   />
                   <span className="truncate">{item.label}</span>
@@ -161,13 +163,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onClose}
             className="block rounded-xl border border-slate-200/80 bg-white p-3 shadow-xs hover:border-blue-300 transition-colors"
           >
-            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
               Signed in as
             </p>
-            <p className="text-xs font-bold text-slate-800 capitalize mt-0.5 truncate">
+            <p className="text-xs font-bold text-[#142B4D] capitalize mt-0.5 truncate">
               {profile.full_name}
             </p>
-            <p className="text-[11px] text-slate-500 truncate mt-0.5">{profile.email}</p>
+            <p className="text-[11px] font-medium text-slate-600 truncate mt-0.5">{profile.email}</p>
           </Link>
         </div>
       </aside>

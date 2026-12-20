@@ -754,11 +754,11 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Question Stage */}
           <div
-            className={`lg:col-span-2 rounded-2xl border p-5 sm:p-7 shadow-xs flex flex-col justify-between space-y-6 ${
+            className={`lg:col-span-2 min-w-0 rounded-2xl border p-5 sm:p-7 shadow-xs flex flex-col justify-between space-y-6 ${
               isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
             }`}
           >
-            <div className="space-y-5">
+            <div className="space-y-5 min-w-0">
               <div
                 className={`flex flex-wrap items-center justify-between gap-3 border-b pb-3.5 ${
                   isDark ? 'border-slate-800' : 'border-slate-100'
@@ -835,7 +835,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
               </div>
 
               <div
-                className={`text-[17px] sm:text-lg font-semibold leading-relaxed whitespace-pre-wrap break-words rounded-xl border p-4 sm:p-5 ${
+                className={`exam-question-text min-w-0 max-w-full max-h-[55vh] overflow-y-auto overflow-x-hidden whitespace-pre-wrap rounded-xl border p-4 sm:p-5 ${
                   isDark
                     ? 'bg-[#0F172A]/80 border-[#26354D] text-slate-50'
                     : 'bg-slate-50/75 border-slate-200 text-slate-900'
@@ -877,7 +877,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
                         {opt.key}
                       </span>
                       <span
-                        className={`flex-1 text-[15px] sm:text-base font-medium leading-relaxed pt-0.5 whitespace-pre-wrap break-words ${
+                        className={`flex-1 min-w-0 text-[15px] sm:text-base font-medium leading-relaxed pt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] ${
                           isSelected
                             ? isDark
                               ? 'text-white font-semibold'

@@ -31,7 +31,7 @@ body {
   color: var(--academic-text-primary);
   background: var(--academic-bg);
   min-height: 100vh;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -85,14 +85,63 @@ h4 {
 }
 
 /* Unified Dashboard Design Layer (Admin, Student, Instructor & all internal pages) */
+.dashboard-main {
+  color: #0f172a;
+}
+
+.portal-dark .dashboard-main {
+  color: #f1f5f9;
+}
+
 .dashboard-main h1 {
-  color: #142b4d;
-  font-weight: 700;
+  color: #0f172a;
+  font-weight: 800;
   letter-spacing: -0.02em;
 }
 
-.portal-dark .dashboard-main h1 {
-  color: #f1f5f9 !important;
+.dashboard-main h2,
+.dashboard-main h3 {
+  color: #142b4d;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.portal-dark .dashboard-main h1,
+.portal-dark .dashboard-main h2,
+.portal-dark .dashboard-main h3 {
+  color: #f8fafc !important;
+}
+
+/* Strengthen faint metadata/labels across all internal pages without making body copy heavy */
+.dashboard-main label {
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.portal-dark .dashboard-main label {
+  color: #e2e8f0 !important;
+}
+
+.dashboard-main .text-slate-400 {
+  color: #475569;
+}
+
+.dashboard-main .text-slate-500 {
+  color: #334155;
+}
+
+.portal-dark .dashboard-main .text-slate-400,
+.portal-dark .dashboard-main .text-slate-500 {
+  color: #cbd5e1 !important;
+}
+
+.dashboard-main table tbody td {
+  color: #1e293b;
+  font-weight: 500;
+}
+
+.portal-dark .dashboard-main table tbody td {
+  color: #e2e8f0 !important;
 }
 
 /* Keep light text readable inside dark gradient welcome banners */
@@ -103,6 +152,41 @@ h4 {
 .portal-dark .dashboard-main .bg-gradient-to-r h2,
 .portal-dark .dashboard-main .bg-gradient-to-r h3 {
   color: #ffffff !important;
+}
+
+.dashboard-main .bg-gradient-to-r p {
+  color: #e2e8f0;
+}
+
+/* Dedicated Sidebar Active & Hover contrast in Night theme */
+.portal-dark aside a.sidebar-nav-active {
+  background-color: #1d4ed8 !important;
+  border-color: #3b82f6 !important;
+  color: #ffffff !important;
+}
+
+.portal-dark aside a.sidebar-nav-inactive {
+  color: #e2e8f0 !important;
+}
+
+.portal-dark aside a.sidebar-nav-inactive:hover {
+  background-color: rgb(37 99 235 / 0.24) !important;
+  border-color: rgb(96 165 250 / 0.45) !important;
+  color: #bfdbfe !important;
+}
+
+.portal-dark aside a.sidebar-nav-inactive:hover svg {
+  color: #93c5fd !important;
+}
+
+/* Exam Room responsive bold serif question typography */
+.exam-question-text {
+  font-family: 'Times New Roman', Times, Georgia, serif;
+  font-size: clamp(1.0625rem, 0.94rem + 0.55vw, 1.375rem);
+  font-weight: 700;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .dashboard-main table thead {
@@ -208,41 +292,51 @@ h4 {
 }
 
 .btn-corner-glow:not(:disabled):active {
-  transform: translateY(0) scale(0.99);
+  transform: translateY(0) scale(0.97);
 }
 
-/* Primary Blue button: shifts cleanly toward crisp light surface with strong blue corner light */
+/* Primary Blue button: strong blue base, noticeably lighter blue hover, bold white text */
 .btn-primary-glow {
   background-color: #1d4ed8;
   color: #ffffff;
   border: 1px solid #1d4ed8;
-  box-shadow: 0 1px 2px 0 rgb(29 78 216 / 0.22);
+  box-shadow: 0 1px 2px 0 rgb(29 78 216 / 0.24);
 }
 
 .btn-primary-glow::before {
   background:
-    radial-gradient(circle at 0% 0%, rgb(59 130 246 / 0.42), transparent 44%),
-    radial-gradient(circle at 100% 0%, rgb(59 130 246 / 0.38), transparent 44%),
-    radial-gradient(circle at 0% 100%, rgb(96 165 250 / 0.32), transparent 42%),
-    radial-gradient(circle at 100% 100%, rgb(59 130 246 / 0.42), transparent 44%);
+    radial-gradient(circle at 0% 0%, rgb(147 197 253 / 0.42), transparent 46%),
+    radial-gradient(circle at 100% 0%, rgb(147 197 253 / 0.36), transparent 46%),
+    radial-gradient(circle at 0% 100%, rgb(191 219 254 / 0.30), transparent 44%),
+    radial-gradient(circle at 100% 100%, rgb(147 197 253 / 0.40), transparent 46%);
 }
 
 .btn-primary-glow:not(:disabled):hover {
-  background-color: #f8fbff;
-  color: #1e40af;
-  border-color: #1d4ed8;
+  background-color: #2563eb;
+  color: #ffffff;
+  border-color: #3b82f6;
   box-shadow:
-    0 0 0 1px rgb(29 78 216 / 0.22),
-    0 6px 20px -4px rgb(29 78 216 / 0.30);
+    0 0 0 1px rgb(59 130 246 / 0.28),
+    0 6px 20px -4px rgb(37 99 235 / 0.38);
+}
+
+.btn-primary-glow:not(:disabled):active {
+  background-color: #1e40af;
+  border-color: #1e40af;
 }
 
 .portal-dark .btn-primary-glow:not(:disabled):hover {
-  background-color: #132544;
-  color: #eff6ff;
+  background-color: #3b82f6;
+  color: #ffffff;
   border-color: #60a5fa;
   box-shadow:
-    0 0 0 1px rgb(96 165 250 / 0.35),
-    0 6px 22px -4px rgb(59 130 246 / 0.38);
+    0 0 0 1px rgb(96 165 250 / 0.40),
+    0 6px 22px -4px rgb(59 130 246 / 0.45);
+}
+
+.portal-dark .btn-primary-glow:not(:disabled):active {
+  background-color: #1d4ed8;
+  border-color: #2563eb;
 }
 
 /* Outline / Light / White button: strong blue border, corner light & subtle glow */
