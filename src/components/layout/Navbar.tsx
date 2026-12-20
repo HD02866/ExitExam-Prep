@@ -24,7 +24,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleTheme,
 }) => {
   return (
-    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-200 bg-white/95 px-4 sm:px-6 backdrop-blur">
+    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-200 bg-white/95 shadow-xs px-4 sm:px-6 backdrop-blur">
       <div className="flex items-center gap-3 min-w-0">
         {onMenuToggle && (
           <button

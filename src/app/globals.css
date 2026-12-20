@@ -68,6 +68,7 @@ h4 {
     linear-gradient(180deg, #ffffff 0%, #f8fafc 65%, #f1f5f9 100%);
 }
 
+.portal-dark.ambient-canvas-surface,
 .portal-dark .ambient-canvas-surface {
   background-color: #0b1220;
   background-image:
@@ -75,6 +76,98 @@ h4 {
     radial-gradient(ellipse 55% 48% at 82% 28%, rgb(16 185 129 / 0.13), transparent 68%),
     radial-gradient(ellipse 52% 45% at 55% 88%, rgb(234 179 8 / 0.10), transparent 70%),
     linear-gradient(180deg, #0d1628 0%, #0b1220 72%, #09101c 100%) !important;
+}
+
+.portal-dark-root,
+.portal-dark-root body {
+  background-color: #0b1220 !important;
+  color: #f1f5f9 !important;
+}
+
+/* Unified Dashboard Design Layer (Admin, Student, Instructor & all internal pages) */
+.dashboard-main h1 {
+  color: #142b4d;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.portal-dark .dashboard-main h1 {
+  color: #f1f5f9 !important;
+}
+
+/* Keep light text readable inside dark gradient welcome banners */
+.dashboard-main .bg-gradient-to-r h1,
+.dashboard-main .bg-gradient-to-r h2,
+.dashboard-main .bg-gradient-to-r h3,
+.portal-dark .dashboard-main .bg-gradient-to-r h1,
+.portal-dark .dashboard-main .bg-gradient-to-r h2,
+.portal-dark .dashboard-main .bg-gradient-to-r h3 {
+  color: #ffffff !important;
+}
+
+.dashboard-main table thead {
+  background-color: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.dashboard-main table thead th {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #475569;
+}
+
+.dashboard-main table tbody tr {
+  transition: background-color 150ms ease;
+}
+
+.dashboard-main table tbody tr:hover {
+  background-color: rgb(239 246 255 / 0.55);
+}
+
+.portal-dark .dashboard-main table thead {
+  background-color: #162238 !important;
+  border-bottom-color: #26354d !important;
+}
+
+.portal-dark .dashboard-main table thead th {
+  color: #cbd5e1 !important;
+}
+
+.portal-dark .dashboard-main table tbody tr:hover {
+  background-color: #18253d !important;
+}
+
+/* Consistent focus glow on all raw form controls inside dashboards */
+.dashboard-main input:not([type='checkbox']):not([type='radio']),
+.dashboard-main select,
+.dashboard-main textarea {
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.dashboard-main input:not([type='checkbox']):not([type='radio']):focus,
+.dashboard-main select:focus,
+.dashboard-main textarea:focus {
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgb(29 78 216 / 0.14);
+}
+
+/* Consistent subtle blue border highlight on interactive card links */
+.dashboard-main a.rounded-xl[class*='border']:hover,
+.dashboard-main a.rounded-2xl[class*='border']:hover,
+.dashboard-main a > div.rounded-xl[class*='border']:hover,
+.dashboard-main a > div.rounded-2xl[class*='border']:hover {
+  border-color: #3b82f6;
+  box-shadow: 0 6px 18px -6px rgb(29 78 216 / 0.22);
+}
+
+.portal-dark .dashboard-main a.rounded-xl[class*='border']:hover,
+.portal-dark .dashboard-main a.rounded-2xl[class*='border']:hover,
+.portal-dark .dashboard-main a > div.rounded-xl[class*='border']:hover,
+.portal-dark .dashboard-main a > div.rounded-2xl[class*='border']:hover {
+  border-color: #60a5fa !important;
+  box-shadow: 0 6px 20px -6px rgb(59 130 246 / 0.30);
 }
 
 /* Global Corner-Light Button Interaction System */
@@ -395,6 +488,8 @@ textarea:focus-visible,
 
 .portal-dark .bg-white,
 .portal-dark .bg-white\/95,
+.portal-dark .bg-white\/90,
+.portal-dark .bg-white\/85,
 .portal-dark .bg-white\/80,
 .portal-dark .bg-white\/50 {
   background-color: #111c30 !important;
@@ -405,6 +500,7 @@ textarea:focus-visible,
 }
 
 .portal-dark .bg-slate-50,
+.portal-dark .bg-slate-50\/35,
 .portal-dark .bg-slate-50\/40,
 .portal-dark .bg-slate-50\/50,
 .portal-dark .bg-slate-50\/60,
@@ -416,16 +512,21 @@ textarea:focus-visible,
 }
 
 .portal-dark .bg-slate-100,
+.portal-dark .bg-slate-100\/70,
+.portal-dark .bg-slate-100\/80,
 .portal-dark .bg-slate-200 {
   background-color: #1e2d47 !important;
 }
 
 .portal-dark .border-slate-200,
+.portal-dark .border-slate-200\/50,
 .portal-dark .border-slate-200\/60,
 .portal-dark .border-slate-200\/70,
 .portal-dark .border-slate-200\/80,
+.portal-dark .border-slate-200\/90,
 .portal-dark .border-slate-300,
-.portal-dark .border-slate-100 {
+.portal-dark .border-slate-100,
+.portal-dark .border-slate-100\/80 {
   border-color: #26354d !important;
 }
 
@@ -447,17 +548,21 @@ textarea:focus-visible,
 
 /* Primary blue accents in Night theme */
 .portal-dark .bg-blue-50,
+.portal-dark .bg-blue-50\/35,
+.portal-dark .bg-blue-50\/40,
 .portal-dark .bg-blue-50\/50,
 .portal-dark .bg-blue-50\/60,
 .portal-dark .bg-blue-50\/70,
 .portal-dark .bg-blue-50\/75,
 .portal-dark .bg-blue-50\/80,
+.portal-dark .bg-blue-50\/90,
 .portal-dark .bg-blue-100,
 .portal-dark .bg-sky-50,
 .portal-dark .bg-sky-100 {
   background-color: rgb(29 78 216 / 0.25) !important;
 }
 .portal-dark .border-blue-200,
+.portal-dark .border-blue-200\/60,
 .portal-dark .border-blue-200\/70,
 .portal-dark .border-blue-200\/80,
 .portal-dark .border-blue-300,
@@ -468,6 +573,7 @@ textarea:focus-visible,
 .portal-dark .text-blue-800,
 .portal-dark .text-blue-700,
 .portal-dark .text-blue-600,
+.portal-dark .text-blue-500,
 .portal-dark .text-sky-800,
 .portal-dark .text-\[\#0284C7\],
 .portal-dark .text-\[\#1D4ED8\],
@@ -496,9 +602,11 @@ textarea:focus-visible,
 .portal-dark .text-emerald-900,
 .portal-dark .text-emerald-800,
 .portal-dark .text-emerald-700,
+.portal-dark .text-emerald-600,
 .portal-dark .text-green-900,
 .portal-dark .text-green-800,
-.portal-dark .text-green-700 {
+.portal-dark .text-green-700,
+.portal-dark .text-green-600 {
   color: #86efac !important;
 }
 
@@ -516,7 +624,8 @@ textarea:focus-visible,
 }
 .portal-dark .text-amber-900,
 .portal-dark .text-amber-800,
-.portal-dark .text-amber-700 {
+.portal-dark .text-amber-700,
+.portal-dark .text-amber-600 {
   color: #fcd34d !important;
 }
 
@@ -551,7 +660,9 @@ textarea:focus-visible,
 }
 .portal-dark .text-rose-900,
 .portal-dark .text-rose-800,
-.portal-dark .text-rose-700 {
+.portal-dark .text-rose-700,
+.portal-dark .text-rose-600,
+.portal-dark .text-rose-500 {
   color: #fda4af !important;
 }
 
@@ -564,13 +675,27 @@ textarea:focus-visible,
   color: #f1f5f9 !important;
 }
 
+.portal-dark input::placeholder,
+.portal-dark textarea::placeholder {
+  color: #94a3b8 !important;
+}
+
+.portal-dark input:not([type='checkbox']):not([type='radio']):focus,
+.portal-dark select:focus,
+.portal-dark textarea:focus {
+  border-color: #60a5fa !important;
+  box-shadow: 0 0 0 3px rgb(96 165 250 / 0.22) !important;
+}
+
 .portal-dark input:disabled,
-.portal-dark select:disabled {
+.portal-dark select:disabled,
+.portal-dark textarea:disabled {
   background-color: #18253d !important;
   color: #94a3b8 !important;
 }
 
-.portal-dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+.portal-dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.portal-dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
   border-color: #26354d !important;
 }
 
@@ -578,6 +703,13 @@ textarea:focus-visible,
 .portal-dark .hover\:bg-slate-50\/50:hover,
 .portal-dark .hover\:bg-slate-50\/60:hover,
 .portal-dark .hover\:bg-slate-100:hover,
-.portal-dark .hover\:bg-slate-100\/70:hover {
+.portal-dark .hover\:bg-slate-100\/70:hover,
+.portal-dark .hover\:bg-blue-50:hover,
+.portal-dark .hover\:bg-blue-50\/70:hover {
   background-color: #18253d !important;
+}
+
+.portal-dark .hover\:border-slate-300:hover,
+.portal-dark .hover\:border-blue-300:hover {
+  border-color: #60a5fa !important;
 }

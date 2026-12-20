@@ -125,16 +125,16 @@ export function ResetPasswordForm({ emailDeliveryConfigured }: ResetPasswordForm
   }
 
   return (
-    <div className="bg-white py-8 px-6 shadow-sm border border-slate-200 rounded-2xl sm:px-10">
+    <div className="bg-white/95 backdrop-blur-xs py-8 px-6 shadow-md border border-slate-200/90 rounded-2xl sm:px-10">
       <div className="mb-5">
-        <h2 className="text-xl font-bold text-slate-900">
+        <h2 className="text-2xl font-bold text-[#142B4D] tracking-tight">
           {mode === 'recovery_code'
             ? 'Recover Account with Recovery Code'
             : mode === 'email_request'
               ? 'Reset Password via Email'
               : 'Choose a New Password'}
         </h2>
-        <p className="text-xs text-slate-500 mt-1">
+        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
           {mode === 'recovery_code'
             ? 'Enter your email or username and single-use personal recovery code'
             : mode === 'email_request'
@@ -183,10 +183,12 @@ export function ResetPasswordForm({ emailDeliveryConfigured }: ResetPasswordForm
           <Alert type="success" title="Password Updated" message={resetSuccessMessage} />
           <Link
             href="/login?message=Password+reset+complete.+Please+sign+in."
-            className="inline-flex items-center justify-center w-full gap-2 rounded-xl bg-[#1D4ED8] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1E40AF] shadow-xs transition-colors"
+            className="btn-corner-glow btn-primary-glow inline-flex items-center justify-center w-full gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
           >
-            <CheckCircle2 className="h-4 w-4" />
-            Sign In With New Password
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4" />
+              Sign In With New Password
+            </span>
           </Link>
         </div>
       ) : mode === 'recovery_code' ? (

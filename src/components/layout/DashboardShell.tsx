@@ -43,7 +43,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ profile, childre
           onToggleTheme={toggleTheme}
           onMenuToggle={() => setIsSidebarOpen((prev) => !prev)}
         />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="dashboard-main flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {children}
         </main>
         <Footer />

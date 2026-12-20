@@ -118,7 +118,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Navigation Section */}
         <div className="flex-1 overflow-y-auto px-3.5 py-5">
-          <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+          <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2.5">
             {profile.role} Navigation
           </p>
           <nav className="space-y-1">
@@ -135,10 +135,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   href={item.href}
                   onClick={onClose}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all ${
                     isActive
                       ? 'bg-blue-50 text-[#1D4ED8] font-semibold border border-blue-200/80 shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-50 hover:text-[#142B4D] border border-transparent'
+                      : 'font-medium text-slate-700 hover:bg-slate-50 hover:text-[#142B4D] border border-transparent hover:border-slate-200/70'
                   }`}
                 >
                   <Icon

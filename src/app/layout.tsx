@@ -17,7 +17,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('exitexam-exam-theme');if(t==='dark'){document.documentElement.classList.add('portal-dark-root');document.documentElement.setAttribute('data-portal-theme','dark');}}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body className="antialiased min-h-screen bg-slate-50 text-slate-900">
         {children}
       </body>
