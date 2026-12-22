@@ -237,6 +237,12 @@ try {
   assert(ready, `Next.js production server started cleanly on ${BASE_URL}`);
   if (!ready) throw new Error('Production server failed to become ready');
 
+  // Snapshot all pre-existing profiles before seeding synthetic Phase 16 accounts
+  const [preExistingProfiles] = await conn.query(
+    'SELECT id, email, role, account_status FROM `profiles` ORDER BY id ASC'
+  );
+  const preExistingSnapshot = JSON.stringify(preExistingProfiles);
+
   const pw = 'Phase16Pass!2026';
   const admin = await seedTestUser({
     conn,
@@ -604,10 +610,20 @@ try {
 
   await attemptActions.submitExamAttempt(uRaceA.attemptId);
   const u2 = await attemptActions.startExamAttempt(unlimitedExam.examId);
-  // Terminate Attempt #2 on Unlimited exam -> Attempt #3 still allowed sequentially
+  // Terminate Attempt #2 on Unlimited exam -> MUST block Attempt #3 until staff authorizes
   await attemptActions.recordExamViolation(u2.attemptId, 'fullscreen_exit', `u2v1_${runTag}`);
   await attemptActions.recordExamViolation(u2.attemptId, 'tab_hidden', `u2v2_${runTag}`);
   await attemptActions.recordExamViolation(u2.attemptId, 'window_blur', `u2v3_${runTag}`);
+  const u3Blocked = await attemptActions.startExamAttempt(unlimitedExam.examId);
+  currentRequestCookie = admin.cookie;
+  const u3Grant = await integrityActions.authorizeAdditionalExamAttempt({
+    examId: unlimitedExam.examId,
+    studentId: stuA.id,
+    sourceAttemptId: u2.attemptId,
+    reason: 'Phase 16 verification: authorized post-termination retake on unlimited exam',
+    additionalAttempts: 1,
+  });
+  currentRequestCookie = stuA.cookie;
   const u3 = await attemptActions.startExamAttempt(unlimitedExam.examId);
   await attemptActions.saveActiveExamAnswer(unlimitedExam.examId, 1, 'B');
   await attemptActions.saveActiveExamAnswer(unlimitedExam.examId, 2, 'C');
@@ -620,6 +636,8 @@ try {
 
   assert(
     u2.success &&
+      !u3Blocked.success &&
+      u3Grant.success === true &&
       u3.success &&
       u3.attemptId !== u2.attemptId &&
       unlimAttempts.length === 3 &&
@@ -628,7 +646,7 @@ try {
       unlimAttempts[1].status === 'terminated' &&
       unlimAvail?.allow_unlimited_attempts === true &&
       unlimAvail?.can_start === true,
-    '3.4 Unlimited policy supports sequential retakes across submissions/terminations, preserves all results, and surfaces latest result #3 first'
+    '3.4 Unlimited policy enforces termination hold until staff authorizes retake, preserves all results, and surfaces latest result #3 first'
   );
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -840,13 +858,19 @@ try {
     '4.9 Message length bounds (>2000 chars) and per-user rate limits (10/min) enforced'
   );
 
-  // Preserve physical-test fixtures check
-  const [fixtures] = await conn.query(
-    "SELECT email, role, account_status FROM `profiles` WHERE email IN ('admin@test.local','instructor@test.local','student1@test.local','student2@test.local','suspended@test.local')"
-  );
+  // Preserve all pre-existing accounts (including physical-test fixtures if present) untouched
+  const [postExistingProfiles] =
+    preExistingProfiles.length > 0
+      ? await conn.query(
+          `SELECT id, email, role, account_status FROM \`profiles\` WHERE id IN (${preExistingProfiles
+            .map(() => '?')
+            .join(',')}) ORDER BY id ASC`,
+          preExistingProfiles.map((p) => p.id)
+        )
+      : [[]];
   assert(
-    fixtures.length === 5,
-    'Safety: Pre-existing physical-test accounts preserved untouched'
+    JSON.stringify(postExistingProfiles) === preExistingSnapshot,
+    `Safety: All ${preExistingProfiles.length} pre-existing account(s) preserved untouched`
   );
 } catch (err) {
   console.error('❌ Verification error:', err instanceof Error ? err.stack || err.message : err);

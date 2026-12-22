@@ -4,7 +4,9 @@ import React, { useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { Navbar } from './Navbar';
+import { Footer } from './Footer';
 import { useExamTheme } from '@/components/exams/ExamRoomTheme';
+import { SessionActivityMonitor } from './SessionActivityMonitor';
 import type { Profile } from '@/types/database.types';
 
 interface DashboardShellProps {
@@ -29,6 +31,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ profile, childre
         isDark ? 'portal-dark bg-[#0B1220] text-slate-100' : 'bg-[#F8FAFC] text-slate-900'
       }`}
     >
+      <SessionActivityMonitor role={profile.role} />
       <Sidebar
         profile={profile}
         isOpen={isSidebarOpen}
@@ -42,9 +45,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ profile, childre
           onToggleTheme={toggleTheme}
           onMenuToggle={() => setIsSidebarOpen((prev) => !prev)}
         />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="dashboard-main flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {children}
         </main>
+        <Footer />
       </div>
     </div>
   );

@@ -24,7 +24,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleTheme,
 }) => {
   return (
-    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-200 bg-white/95 px-4 sm:px-6 backdrop-blur">
+    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-200 bg-white/95 shadow-xs px-4 sm:px-6 backdrop-blur">
       <div className="flex items-center gap-3 min-w-0">
         {onMenuToggle && (
           <button
@@ -64,10 +64,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="flex items-center gap-2 text-right rounded-lg px-2 py-1 hover:bg-slate-100/70 transition-colors"
         >
           <div className="hidden sm:block max-w-[180px]">
-            <p className="text-sm font-medium text-slate-900 leading-tight truncate">
+            <p className="text-sm font-semibold text-slate-900 leading-tight truncate">
               {profile.full_name}
             </p>
-            <p className="text-xs text-slate-500 truncate">{profile.email}</p>
+            <p className="text-xs font-medium text-slate-600 truncate">{profile.email}</p>
           </div>
           <Badge role={profile.role} />
         </Link>
@@ -77,7 +77,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             variant="ghost"
             size="sm"
             type="submit"
-            className="text-slate-500 hover:text-rose-600"
+            className="text-slate-700 hover:text-rose-700 hover:bg-rose-50"
             aria-label="Sign Out"
           >
             <LogOut className="h-4 w-4" aria-hidden="true" />

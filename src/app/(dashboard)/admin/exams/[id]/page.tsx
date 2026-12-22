@@ -16,18 +16,19 @@ import { ExamIntegrityReviewPanel } from '@/components/exams/ExamIntegrityReview
 export const dynamic = 'force-dynamic';
 
 interface PageProps {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
 export default async function AdminExamDetailPage({ params }: PageProps) {
+  const { id } = await params;
   const { user, profile } = await requireAdmin();
 
   const [[examRow], questionList, deptRows, courseRows, integrityRes] = await Promise.all([
-    mysqlDb.select().from(exams).where(eq(exams.id, params.id)).limit(1),
-    fetchQuestionsWithOptionsForExam(params.id),
+    mysqlDb.select().from(exams).where(eq(exams.id, id)).limit(1),
+    fetchQuestionsWithOptionsForExam(id),
     mysqlDb.select().from(departments).orderBy(asc(departments.name)),
     mysqlDb.select().from(courses).orderBy(asc(courses.code)),
-    fetchExamIntegrityReview(params.id, user.id, profile.role),
+    fetchExamIntegrityReview(id, user.id, profile.role),
   ]);
 
   if (!examRow) {

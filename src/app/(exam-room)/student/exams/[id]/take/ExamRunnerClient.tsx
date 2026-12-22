@@ -18,6 +18,7 @@ import {
   ExamThemeToggleButton,
   useExamTheme,
 } from '@/components/exams/ExamRoomTheme';
+import { SessionActivityMonitor } from '@/components/layout/SessionActivityMonitor';
 import type { OptionKey, SafeExamRoomSession, ViolationEventType } from '@/types/database.types';
 import {
   AlertTriangle,
@@ -443,15 +444,15 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
   const timerUrgencyClass =
     secondsLeft <= 60
       ? isDark
-        ? 'bg-rose-950/80 text-rose-200 border-rose-700 animate-pulse'
-        : 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse'
+        ? 'bg-rose-950/90 text-rose-100 border-rose-500'
+        : 'bg-rose-50 text-rose-800 border-rose-400'
       : secondsLeft <= 300
         ? isDark
-          ? 'bg-amber-950/70 text-amber-200 border-amber-700'
-          : 'bg-amber-50 text-amber-800 border-amber-300'
+          ? 'bg-amber-950/80 text-amber-100 border-amber-500'
+          : 'bg-amber-50 text-amber-900 border-amber-400'
         : isDark
-          ? 'bg-[#142B4D] text-blue-100 border-[#264675]'
-          : 'bg-blue-50 text-[#142B4D] border-blue-200';
+          ? 'bg-[#142B4D] text-white border-[#3B82F6]/60'
+          : 'bg-blue-50 text-[#142B4D] border-blue-300';
 
   if (terminatedReason) {
     return (
@@ -504,6 +505,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
         isDark ? 'portal-dark bg-[#0B1220] text-slate-100' : 'bg-[#F8FAFC] text-slate-900'
       }`}
     >
+      <SessionActivityMonitor role="student" />
       {/* Distraction-Free Institutional Exam Header */}
       <header
         className={`sticky top-0 z-20 border-b backdrop-blur-sm ${
@@ -573,7 +575,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
               role="timer"
               aria-live="polite"
               aria-label="Remaining time"
-              className={`px-3.5 py-1.5 rounded-xl border font-mono text-sm font-bold tabular-nums flex items-center gap-2 ${timerUrgencyClass}`}
+              className={`px-4 py-1.5 rounded-xl border-2 font-mono text-base font-extrabold tabular-nums flex items-center gap-2 ${timerUrgencyClass}`}
             >
               <Clock className="h-4 w-4 shrink-0" />
               <span>{formatDurationSeconds(secondsLeft)}</span>
@@ -754,11 +756,11 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Question Stage */}
           <div
-            className={`lg:col-span-2 rounded-2xl border p-5 sm:p-7 shadow-xs flex flex-col justify-between space-y-6 ${
+            className={`lg:col-span-2 min-w-0 rounded-2xl border p-5 sm:p-7 shadow-xs flex flex-col justify-between space-y-6 ${
               isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
             }`}
           >
-            <div className="space-y-5">
+            <div className="space-y-5 min-w-0">
               <div
                 className={`flex flex-wrap items-center justify-between gap-3 border-b pb-3.5 ${
                   isDark ? 'border-slate-800' : 'border-slate-100'
@@ -766,17 +768,17 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-md ${
+                    className={`text-xs sm:text-[13px] font-bold uppercase tracking-wider px-3 py-1 rounded-lg ${
                       isDark
-                        ? 'bg-[#142B4D] text-blue-200 border border-[#264675]'
-                        : 'bg-blue-50 text-[#1D4ED8]'
+                        ? 'bg-[#142B4D] text-blue-100 border border-[#3B82F6]/50'
+                        : 'bg-blue-50 text-[#142B4D] border border-blue-200'
                     }`}
                   >
                     Question {currentIdx + 1} of {questions.length}
                   </span>
                   <span
-                    className={`text-xs font-medium ${
-                      isDark ? 'text-slate-400' : 'text-slate-500'
+                    className={`text-xs font-semibold ${
+                      isDark ? 'text-slate-300' : 'text-slate-600'
                     }`}
                   >
                     {currentQuestion.points} mark{currentQuestion.points === 1 ? '' : 's'}
@@ -835,14 +837,16 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
               </div>
 
               <div
-                className={`text-base sm:text-[17px] font-medium leading-relaxed whitespace-pre-wrap ${
-                  isDark ? 'text-slate-100' : 'text-slate-900'
+                className={`exam-question-text min-w-0 max-w-full max-h-[55vh] overflow-y-auto overflow-x-hidden whitespace-pre-wrap rounded-xl border p-4 sm:p-5 ${
+                  isDark
+                    ? 'bg-[#0F172A]/80 border-[#26354D] text-slate-50'
+                    : 'bg-slate-50/75 border-slate-200 text-slate-900'
                 }`}
               >
                 {currentQuestion.text}
               </div>
 
-              <div role="radiogroup" aria-label="Answer Options" className="space-y-3 pt-2">
+              <div role="radiogroup" aria-label="Answer Options" className="space-y-3 pt-1 min-w-0">
                 {currentQuestion.options.map((opt) => {
                   const isSelected = answers[currentQuestion.order] === opt.key;
                   return (
@@ -853,34 +857,48 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
                       aria-checked={isSelected}
                       onClick={() => handleSelectOption(currentQuestion.order, opt.key)}
                       disabled={isSubmitting || secondsLeft <= 0}
-                      className={`w-full text-left p-4 rounded-xl border transition-all flex items-start gap-3.5 ${
+                      className={`w-full min-w-0 max-w-full text-left p-4 rounded-xl border-2 transition-colors flex items-start gap-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1D4ED8] ${
                         isSelected
                           ? isDark
-                            ? 'border-[#3B82F6] bg-[#142B4D]/80 ring-2 ring-[#3B82F6]/40'
-                            : 'border-[#1D4ED8] bg-blue-50/75 ring-2 ring-blue-200'
+                            ? 'border-[#3B82F6] bg-[#142B4D] shadow-xs'
+                            : 'border-[#1D4ED8] bg-blue-50/90 shadow-xs'
                           : isDark
-                            ? 'border-slate-800 bg-slate-900 hover:bg-slate-800/80 hover:border-slate-700'
-                            : 'border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300'
+                            ? 'border-slate-700 bg-slate-900 hover:bg-slate-800 hover:border-blue-400/60'
+                            : 'border-slate-200 bg-white hover:bg-blue-50/35 hover:border-blue-400'
                       }`}
                     >
                       <span
-                        className={`h-7 w-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 ${
+                        className={`exam-option-label h-8 w-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                           isSelected
                             ? 'bg-[#1D4ED8] text-white'
                             : isDark
-                              ? 'bg-slate-800 text-slate-300'
-                              : 'bg-slate-100 text-slate-700'
+                              ? 'bg-slate-800 text-slate-200 border border-slate-700'
+                              : 'bg-slate-100 text-slate-800 border border-slate-200'
                         }`}
                       >
                         {opt.key}
                       </span>
                       <span
-                        className={`text-sm sm:text-[15px] leading-relaxed pt-0.5 ${
-                          isDark ? 'text-slate-200' : 'text-slate-800'
+                        className={`exam-option-text flex-1 min-w-0 pt-0.5 whitespace-pre-wrap ${
+                          isSelected
+                            ? isDark
+                              ? 'text-white'
+                              : 'text-[#142B4D]'
+                            : isDark
+                              ? 'text-slate-100'
+                              : 'text-slate-800'
                         }`}
                       >
                         {opt.text}
                       </span>
+                      {isSelected && (
+                        <CheckCircle2
+                          aria-hidden="true"
+                          className={`h-5 w-5 shrink-0 mt-1 ${
+                            isDark ? 'text-blue-300' : 'text-[#1D4ED8]'
+                          }`}
+                        />
+                      )}
                     </button>
                   );
                 })}
@@ -1159,7 +1177,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
             </Button>
             <Button
               type="button"
-              variant="primary"
+              variant="success"
               size="sm"
               isLoading={isSubmitting}
               onClick={finalizeAndRedirect}

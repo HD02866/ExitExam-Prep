@@ -14,8 +14,8 @@ export const Card: React.FC<CardProps> = ({ children, className = '', title, sub
       {(title || subtitle || action) && (
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
           <div>
-            {title && <h3 className="text-base font-semibold text-slate-900">{title}</h3>}
-            {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+            {title && <h3 className="text-base font-semibold text-[#142B4D]">{title}</h3>}
+            {subtitle && <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">{subtitle}</p>}
           </div>
           {action && <div>{action}</div>}
         </div>

@@ -11,6 +11,8 @@ import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { QuestionModal } from './QuestionModal';
 import { ExamForm } from './ExamForm';
+import { ResultReviewSettingsCard } from './ResultReviewSettingsCard';
+import { getResultReviewModeMeta } from '@/lib/result-review';
 import {
   publishExam,
   unpublishExam,
@@ -347,6 +349,12 @@ export function ExamDetailManager({
                     : exam.max_attempts === 1
                       ? '1 (One-time)'
                       : `${exam.max_attempts} max`}
+                </strong>
+              </span>
+              <span className="flex items-center gap-1.5">
+                Review{' '}
+                <strong>
+                  {getResultReviewModeMeta(exam.result_review_mode).shortLabel}
                 </strong>
               </span>
             </div>
@@ -827,6 +835,13 @@ export function ExamDetailManager({
               ))}
             </div>
           </div>
+
+          {/* Post-Submission Result Review Policy (editable even after attempts exist) */}
+          <ResultReviewSettingsCard
+            examId={exam.id}
+            initialMode={exam.result_review_mode}
+            initialUpdatedAt={exam.updated_at}
+          />
 
           {/* Edit Examination Form */}
           <ExamForm

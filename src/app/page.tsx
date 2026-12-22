@@ -2,81 +2,78 @@ import Link from 'next/link';
 import { asc, eq } from 'drizzle-orm';
 import { mysqlDb } from '@/db/mysql';
 import { departments } from '@/db/schema/mysql/academic';
+import { getCurrentProfile } from '@/lib/auth-helpers';
 import { mapDepartmentRow } from '@/lib/db/mappers';
-import { BrandMark, InstitutionalLogo } from '@/components/ui/BrandMark';
-import {
-  PortalThemeFrame,
-  PublicThemeToggle,
-} from '@/components/layout/PortalThemeFrame';
+import { PortalThemeFrame } from '@/components/layout/PortalThemeFrame';
+import { PublicNavbar } from '@/components/layout/PublicNavbar';
+import { Footer } from '@/components/layout/Footer';
+import { ContactForm } from '@/components/home/ContactForm';
+import { HeroTypewriter } from '@/components/home/HeroTypewriter';
+import { ParticleField } from '@/components/ui/ParticleField';
 import type { Department } from '@/types/database.types';
-import { GraduationCap, BookOpen, Building2, ShieldCheck, ArrowRight } from 'lucide-react';
+import {
+  GraduationCap,
+  BookOpen,
+  Building2,
+  ShieldCheck,
+  ArrowRight,
+  Clock,
+  Layers,
+  Mail,
+} from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const activeDeptRows = await mysqlDb
-    .select()
-    .from(departments)
-    .where(eq(departments.isActive, true))
-    .orderBy(asc(departments.name));
+  const [activeDeptRows, currentProfile] = await Promise.all([
+    mysqlDb
+      .select()
+      .from(departments)
+      .where(eq(departments.isActive, true))
+      .orderBy(asc(departments.name)),
+    getCurrentProfile().catch(() => null),
+  ]);
 
   const activeDepartments: Department[] = activeDeptRows.map(mapDepartmentRow);
+  const isAuthenticated = Boolean(
+    currentProfile && currentProfile.account_status === 'active'
+  );
 
   return (
     <PortalThemeFrame variant="public">
-      {/* Navigation Header */}
-      <header className="border-b border-slate-200 bg-white/80 backdrop-blur sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
-          <Link href="/" className="rounded-lg min-w-0">
-            <BrandMark size="md" subtitle="University Examination Platform" />
-          </Link>
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-            <PublicThemeToggle />
-            <Link
-              href="/login"
-              className="text-xs sm:text-sm font-medium text-slate-700 hover:text-slate-900 px-2 sm:px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
-            >
-              Sign In
-            </Link>
-            <Link
-              href="/register"
-              className="text-xs sm:text-sm font-semibold bg-[#1D4ED8] text-white hover:bg-[#1E40AF] px-2.5 sm:px-4 py-2 rounded-lg transition-colors shadow-xs whitespace-nowrap"
-            >
-              <span className="sm:hidden">Register</span>
-              <span className="hidden sm:inline">Student Registration</span>
-            </Link>
-          </div>
-        </div>
-      </header>
+      <PublicNavbar />
 
-      {/* Hero Section */}
       <main className="flex-1">
-        <section className="hero-surface relative overflow-hidden py-14 sm:py-24 bg-gradient-to-b from-white via-[#F8FAFC] to-[#F1F5F9] border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#1D4ED8] text-xs font-semibold uppercase tracking-wide mb-6">
+        {/* Hero Section */}
+        <section
+          id="home"
+          className="scroll-mt-20 ambient-canvas-surface relative overflow-hidden py-16 sm:py-28 border-b border-slate-200"
+        >
+          <ParticleField density="hero" />
+          <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+            <div className="hero-stagger-1 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-50/90 border border-blue-200 text-[#1D4ED8] text-xs font-semibold uppercase tracking-wide mb-7 shadow-xs">
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              Structured Exit &amp; Course Examination Preparation
+              Online Exam Preparation Platform
             </div>
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-[#142B4D] tracking-tight max-w-4xl mx-auto leading-tight">
-              Master Your University{' '}
-              <span className="text-[#1D4ED8]">Exit Examinations</span> With Confidence
-            </h1>
-            <p className="mt-5 text-base sm:text-xl text-slate-600 max-w-2xl mx-auto leading-relaxed">
-              A comprehensive academic platform organized by department, course, and examination year. Built for students to practice under timed assessment conditions and instructors to curate rigorous question banks.
+            <HeroTypewriter />
+            <p className="hero-stagger-2 mt-6 text-base sm:text-xl text-slate-700 max-w-3xl mx-auto leading-relaxed">
+              A comprehensive online examination preparation platform organized by department, course, and examination year. Practice with timed assessments, strengthen your knowledge, track your progress, and prepare confidently for your university examinations. Instructors can also create and manage structured question banks to support effective learning.
             </p>
-            <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5">
+            <div className="hero-stagger-3 mt-10 flex flex-wrap items-center justify-center gap-4">
               <Link
                 href="/register"
-                className="inline-flex items-center gap-2 bg-[#1D4ED8] text-white hover:bg-[#1E40AF] px-6 py-3 rounded-xl font-semibold shadow-sm transition-all text-sm sm:text-base"
+                className="btn-corner-glow btn-primary-glow inline-flex items-center gap-2 px-6 py-3.5 rounded-xl font-semibold text-sm sm:text-base"
               >
-                Get Started as a Student
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                <span className="inline-flex items-center gap-2">
+                  Get Started as a Student
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </span>
               </Link>
               <Link
                 href="/login"
-                className="inline-flex items-center gap-2 bg-white text-[#142B4D] hover:bg-slate-50 border border-slate-300 px-6 py-3 rounded-xl font-semibold shadow-xs transition-all text-sm sm:text-base"
+                className="btn-corner-glow btn-outline-glow inline-flex items-center gap-2 px-6 py-3.5 rounded-xl font-semibold text-sm sm:text-base"
               >
-                Access Portal
+                <span>Access Portal</span>
               </Link>
             </div>
           </div>
@@ -110,7 +107,7 @@ export default async function HomePage() {
               </div>
               <h3 className="text-lg font-bold text-[#142B4D] mb-2">Departmental Instruction</h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Assigned instructors maintain department-scoped courses, author standardized exit exam question banks, and monitor attempt integrity.
+                Assigned instructors maintain department-scoped courses, author standardized examination question banks, and monitor attempt integrity.
               </p>
             </div>
 
@@ -120,7 +117,7 @@ export default async function HomePage() {
               </div>
               <h3 className="text-lg font-bold text-[#142B4D] mb-2">Student Preparedness</h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Students explore active department courses, sit timed exit or course examinations with live progress tracking, and review attempt outcomes.
+                Students explore active department courses, sit timed examinations with live progress tracking, and review attempt outcomes.
               </p>
             </div>
           </div>
@@ -131,9 +128,9 @@ export default async function HomePage() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
               <div>
-                <h3 className="text-xl font-bold text-[#142B4D]">Participating Academic Departments</h3>
+                <h2 className="text-xl font-bold text-[#142B4D]">Participating Academic Departments</h2>
                 <p className="text-sm text-slate-500">
-                  Currently active departments offering exit exam preparation
+                  Currently active departments offering structured examination preparation
                 </p>
               </div>
               <Link
@@ -154,7 +151,7 @@ export default async function HomePage() {
                     <div className="inline-block px-2.5 py-0.5 rounded-md bg-blue-50 border border-blue-200/70 text-[#1D4ED8] text-xs font-bold uppercase mb-2 font-mono">
                       {dept.code}
                     </div>
-                    <h4 className="font-semibold text-[#142B4D] text-sm">{dept.name}</h4>
+                    <h3 className="font-semibold text-[#142B4D] text-sm">{dept.name}</h3>
                     {dept.description && (
                       <p className="text-xs text-slate-500 mt-1 line-clamp-2">{dept.description}</p>
                     )}
@@ -172,28 +169,73 @@ export default async function HomePage() {
             )}
           </div>
         </section>
+
+        {/* About Us Section */}
+        <section id="about" className="scroll-mt-20 py-14 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+            <div className="lg:col-span-7">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#1D4ED8] text-xs font-semibold uppercase tracking-wide mb-4">
+                About Us
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#142B4D]">
+                About Our Platform
+              </h2>
+              <p className="mt-4 text-sm sm:text-base text-slate-600 leading-relaxed">
+                Our platform helps university students prepare effectively for examinations through organized academic resources, realistic timed assessments, and structured practice. Students can access examination materials by department, course, and academic year, while instructors can contribute and manage quality question banks.
+              </p>
+            </div>
+
+            <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-start gap-3.5">
+                <div className="h-9 w-9 rounded-lg bg-blue-50 text-[#1D4ED8] border border-blue-200/70 flex items-center justify-center shrink-0">
+                  <Layers className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#142B4D]">Organized by Curriculum</h3>
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    Browse materials clearly structured by department, course, and academic year.
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-start gap-3.5">
+                <div className="h-9 w-9 rounded-lg bg-sky-50 text-[#0284C7] border border-sky-200/70 flex items-center justify-center shrink-0">
+                  <Clock className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#142B4D]">Realistic Timed Practice</h3>
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    Build confidence with timed assessments, progress tracking, and instructor-curated question banks.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Contact Us Section */}
+        <section id="contact" className="scroll-mt-20 py-14 sm:py-20 bg-slate-50/70 border-t border-slate-200">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="text-center mb-8 sm:mb-10">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#1D4ED8] text-xs font-semibold uppercase tracking-wide mb-4">
+                <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Get in Touch
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#142B4D]">Contact Us</h2>
+              <p className="mt-2 text-sm sm:text-base text-slate-600 max-w-2xl mx-auto">
+                Have a question about examinations, department access, or instructor question banks? Send a message to our administrative team.
+              </p>
+            </div>
+
+            <ContactForm
+              defaultName={isAuthenticated ? currentProfile?.full_name : ''}
+              defaultEmail={isAuthenticated ? currentProfile?.email : ''}
+            />
+          </div>
+        </section>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-slate-200 bg-white py-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <div className="flex items-center gap-2.5">
-            <InstitutionalLogo size="xs" />
-            <span>&copy; {new Date().getFullYear()} Exam Prep Platform — Oda Bultum University. All rights reserved.</span>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-6">
-            <Link href="/login" className="hover:text-slate-800 transition-colors">
-              Sign In
-            </Link>
-            <Link href="/register" className="hover:text-slate-800 transition-colors">
-              Student Registration
-            </Link>
-            <Link href="/reset-password" className="hover:text-slate-800 transition-colors">
-              Password Assistance
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <Footer />
     </PortalThemeFrame>
   );
 }

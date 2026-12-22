@@ -10,6 +10,10 @@ export type UserRole = 'admin' | 'instructor' | 'student';
 export type AccountStatus = 'active' | 'inactive' | 'suspended';
 export type ExamType = 'exit_exam' | 'course_exam';
 export type ExamStatus = 'draft' | 'published' | 'archived';
+export type ResultReviewMode =
+  | 'no_review'
+  | 'review_without_answers'
+  | 'review_with_answers';
 export type OptionKey = 'A' | 'B' | 'C' | 'D';
 export type AttemptStatus = 'in_progress' | 'submitted' | 'expired' | 'terminated';
 export type IntegrityStatus = 'clean' | 'warned' | 'flagged_review' | 'auto_submitted' | 'terminated';
@@ -219,6 +223,7 @@ export interface Database {
           total_questions: number;
           max_attempts: number;
           allow_unlimited_attempts: boolean;
+          result_review_mode: ResultReviewMode;
           passing_score: number;
           status: ExamStatus;
           created_by: string;
@@ -237,6 +242,7 @@ export interface Database {
           total_questions?: number;
           max_attempts?: number;
           allow_unlimited_attempts?: boolean;
+          result_review_mode?: ResultReviewMode;
           passing_score?: number;
           status?: ExamStatus;
           created_by: string;
@@ -255,6 +261,7 @@ export interface Database {
           total_questions?: number;
           max_attempts?: number;
           allow_unlimited_attempts?: boolean;
+          result_review_mode?: ResultReviewMode;
           passing_score?: number;
           status?: ExamStatus;
           created_by?: string;
@@ -590,6 +597,7 @@ export interface StudentAvailableExam {
   total_questions: number;
   max_attempts: number;
   allow_unlimited_attempts: boolean;
+  result_review_mode: ResultReviewMode;
   authorized_extra_attempts: number;
   effective_max_attempts: number;
   passing_score: number;
@@ -601,8 +609,64 @@ export interface StudentAvailableExam {
   latest_percentage: number | null;
   latest_passed: boolean | null;
   can_start: boolean;
-  availability_status: 'available' | 'in_progress' | 'completed' | 'attempts_exhausted';
+  availability_status:
+    | 'available'
+    | 'in_progress'
+    | 'completed'
+    | 'attempts_exhausted'
+    | 'awaiting_retake_authorization';
+  termination_hold_active?: boolean;
+  termination_retake_authorized?: boolean;
 }
+
+export interface StudentReviewOptionBase {
+  id: string;
+  option_key: OptionKey;
+  option_text: string;
+}
+
+export interface StudentReviewOptionWithAnswer extends StudentReviewOptionBase {
+  is_correct: boolean;
+}
+
+export interface StudentReviewQuestionWithoutAnswers {
+  id: string;
+  question_order: number;
+  question_text: string;
+  points: number;
+  options: StudentReviewOptionBase[];
+  submitted_option_id: string | null;
+  submitted_option_key: OptionKey | null;
+  answered: boolean;
+}
+
+export interface StudentReviewQuestionWithAnswers
+  extends Omit<StudentReviewQuestionWithoutAnswers, 'options'> {
+  options: StudentReviewOptionWithAnswer[];
+  is_submitted_correct: boolean;
+  earned_points: number;
+  correct_option_id: string | null;
+  correct_option_key: OptionKey | null;
+  explanation: string | null;
+}
+
+export type StudentAttemptReviewResult =
+  | {
+      mode: 'no_review';
+      allowed: false;
+      questions: [];
+      message: string;
+    }
+  | {
+      mode: 'review_without_answers';
+      allowed: true;
+      questions: StudentReviewQuestionWithoutAnswers[];
+    }
+  | {
+      mode: 'review_with_answers';
+      allowed: true;
+      questions: StudentReviewQuestionWithAnswers[];
+    };
 
 export interface ExamAttemptWithExam extends ExamAttempt {
   exam_title: string;
@@ -613,6 +677,7 @@ export interface ExamAttemptWithExam extends ExamAttempt {
   passing_score: number;
   max_attempts: number;
   allow_unlimited_attempts: boolean;
+  result_review_mode: ResultReviewMode;
   department_code: string | null;
   department_name: string | null;
   course_code: string | null;

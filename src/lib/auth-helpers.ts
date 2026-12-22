@@ -1,11 +1,16 @@
 import * as React from 'react';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { eq } from 'drizzle-orm';
 import { auth } from '@/lib/auth';
 import { mysqlDb } from '@/db/mysql';
 import { user as authUserTable } from '@/db/schema/mysql/auth';
 import { profiles } from '@/db/schema/mysql/academic';
+import {
+  isPassiveOrPrefetchRequest,
+  SESSION_COOKIE_NAMES,
+  validateAndMaybeTouchSession,
+} from '@/lib/session-security';
 import type { Profile, UserRole } from '@/types/database.types';
 
 function mapProfileRow(row: typeof profiles.$inferSelect): Profile {
@@ -24,31 +29,77 @@ function mapProfileRow(row: typeof profiles.$inferSelect): Profile {
 const requestCache: typeof React.cache =
   typeof React.cache === 'function' ? React.cache : ((fn) => fn) as typeof React.cache;
 
-export const getCurrentSession = requestCache(async () => {
+const getRawBetterAuthSession = requestCache(async () => {
   const sessionData = await auth.api.getSession({
-    headers: headers(),
+    headers: await headers(),
   });
   return sessionData ?? null;
 });
 
-export async function getCurrentUser() {
-  const sessionData = await getCurrentSession();
+const validateRequestSession = requestCache(async (touchActivity: boolean) => {
+  const raw = await getRawBetterAuthSession();
+  if (!raw?.session?.id || !raw?.user?.id) {
+    return null;
+  }
+
+  let effectiveTouch = touchActivity;
+  if (effectiveTouch) {
+    try {
+      const hdrs = await headers();
+      if (isPassiveOrPrefetchRequest(hdrs)) {
+        effectiveTouch = false;
+      }
+    } catch {
+      effectiveTouch = false;
+    }
+  }
+
+  const validation = await validateAndMaybeTouchSession({
+    sessionId: raw.session.id,
+    userId: raw.user.id,
+    touchActivity: effectiveTouch,
+  });
+
+  if (!validation.valid) {
+    return null;
+  }
+
+  return {
+    ...raw,
+    session: {
+      ...raw.session,
+      expiresAt: validation.expiresAt ?? raw.session.expiresAt,
+    },
+  };
+});
+
+export async function getCurrentSession(options?: { touchActivity?: boolean }) {
+  return await validateRequestSession(Boolean(options?.touchActivity));
+}
+
+export async function getCurrentUser(options?: { touchActivity?: boolean }) {
+  const sessionData = await getCurrentSession(options);
   return sessionData?.user ?? null;
 }
 
-export const getCurrentProfile = requestCache(async (): Promise<Profile | null> => {
-  const user = await getCurrentUser();
-  if (!user) return null;
-
+const getCachedProfileById = requestCache(async (userId: string): Promise<Profile | null> => {
   const [row] = await mysqlDb
     .select()
     .from(profiles)
-    .where(eq(profiles.id, user.id))
+    .where(eq(profiles.id, userId))
     .limit(1);
 
   if (!row) return null;
   return mapProfileRow(row);
 });
+
+export async function getCurrentProfile(options?: {
+  touchActivity?: boolean;
+}): Promise<Profile | null> {
+  const user = await getCurrentUser(options);
+  if (!user) return null;
+  return await getCachedProfileById(user.id);
+}
 
 export async function getCurrentUserAuthFlags(userId: string): Promise<{
   emailVerified: boolean;
@@ -75,16 +126,18 @@ export async function getCurrentUserAuthFlags(userId: string): Promise<{
 
 export async function requireAuth(options?: {
   allowPendingPasswordChange?: boolean;
+  touchActivity?: boolean;
 }): Promise<{
   user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
   profile: Profile;
 }> {
-  const user = await getCurrentUser();
+  const touchActivity = options?.touchActivity ?? true;
+  const user = await getCurrentUser({ touchActivity });
   if (!user) {
     throw new Error('Unauthorized: Authentication required.');
   }
 
-  const profile = await getCurrentProfile();
+  const profile = await getCachedProfileById(user.id);
   if (!profile) {
     throw new Error('Unauthorized: User profile not found.');
   }
@@ -144,17 +197,29 @@ export async function requireStudent(): Promise<{
   return { user, profile };
 }
 
+async function hasAnySessionCookieInRequest(): Promise<boolean> {
+  try {
+    const cookieStore = await cookies();
+    return SESSION_COOKIE_NAMES.some((name) => Boolean(cookieStore.get(name)?.value));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Shared server-layout authorization guard.
- * Verifies live Better Auth session, active profile status, and allowed roles.
+ * Verifies live Better Auth session, role-specific inactivity timeout,
+ * active profile status, and allowed roles.
  */
 export async function requireLayoutProfile(
   allowedRoles: UserRole[],
   currentPath: string
 ): Promise<Profile> {
-  const profile = await getCurrentProfile();
+  const profile = await getCurrentProfile({ touchActivity: true });
   if (!profile) {
-    redirect(`/login?redirect=${encodeURIComponent(currentPath)}`);
+    const hadCookie = await hasAnySessionCookieInRequest();
+    const reasonParam = hadCookie ? '&reason=session_expired' : '';
+    redirect(`/login?redirect=${encodeURIComponent(currentPath)}${reasonParam}`);
   }
 
   if (profile.account_status !== 'active') {

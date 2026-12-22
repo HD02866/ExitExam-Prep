@@ -17,24 +17,34 @@ export function useExamTheme(): {
   const [theme, setTheme] = useState<ExamTheme>('light');
 
   useEffect(() => {
+    const syncRoot = (nextTheme: ExamTheme) => {
+      document.documentElement.classList.toggle('portal-dark-root', nextTheme === 'dark');
+      document.documentElement.setAttribute('data-portal-theme', nextTheme);
+    };
+
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved === 'dark' || saved === 'light') {
         setTheme(saved);
+        syncRoot(saved);
+      } else {
+        syncRoot('light');
       }
     } catch {
-      // Ignore storage access restrictions
+      syncRoot('light');
     }
 
     const handleSync = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY && (e.newValue === 'dark' || e.newValue === 'light')) {
         setTheme(e.newValue);
+        syncRoot(e.newValue);
       }
     };
     const handleLocalSync = (e: Event) => {
       const detail = (e as CustomEvent<ExamTheme>).detail;
       if (detail === 'dark' || detail === 'light') {
         setTheme(detail);
+        syncRoot(detail);
       }
     };
     window.addEventListener('storage', handleSync);
@@ -48,6 +58,8 @@ export function useExamTheme(): {
   const toggleTheme = () => {
     setTheme((prev) => {
       const next: ExamTheme = prev === 'light' ? 'dark' : 'light';
+      document.documentElement.classList.toggle('portal-dark-root', next === 'dark');
+      document.documentElement.setAttribute('data-portal-theme', next);
       try {
         window.localStorage.setItem(STORAGE_KEY, next);
       } catch {
@@ -83,11 +95,7 @@ export function ExamThemeToggleButton({
       aria-label={isDark ? 'Switch to Light Day Theme' : 'Switch to Dark Night Theme'}
       aria-pressed={isDark}
       title={isDark ? 'Switch to Light Day Theme' : 'Switch to Dark Night Theme'}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
-        isDark
-          ? 'bg-[#18253D] border-[#26354D] text-slate-200 hover:bg-[#1E2D47]'
-          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-      }`}
+      className={`btn-corner-glow btn-outline-glow inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]`}
     >
       {isDark ? (
         <Sun className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />

@@ -25,7 +25,16 @@ import {
   fetchExamIntegrityReview,
   type ExamIntegrityReviewData,
 } from '@/lib/db/exam-integrity-review';
-import type { ExamStatus, ExamType, ExamWithDetails } from '@/types/database.types';
+import {
+  DEFAULT_RESULT_REVIEW_MODE,
+  isValidResultReviewMode,
+} from '@/lib/result-review';
+import type {
+  ExamStatus,
+  ExamType,
+  ExamWithDetails,
+  ResultReviewMode,
+} from '@/types/database.types';
 
 export interface ExamActionResult {
   success?: boolean;
@@ -349,6 +358,13 @@ export async function createExam(
     const allowUnlimitedAttempts =
       formData.get('allowUnlimitedAttempts')?.toString().trim().toLowerCase() === 'true';
     const maxAttempts = allowUnlimitedAttempts ? 1 : maxAttemptsRaw;
+    const rawReviewMode = formData.get('resultReviewMode')?.toString().trim();
+    if (rawReviewMode && !isValidResultReviewMode(rawReviewMode)) {
+      return { error: 'Invalid result review mode selected.' };
+    }
+    const resultReviewMode: ResultReviewMode = rawReviewMode
+      ? (rawReviewMode as ResultReviewMode)
+      : DEFAULT_RESULT_REVIEW_MODE;
     const passingScore = parseFloat(
       formData.get('passingScore')?.toString().trim() || '50.00'
     );
@@ -462,6 +478,7 @@ export async function createExam(
       totalQuestions: 0,
       maxAttempts,
       allowUnlimitedAttempts,
+      resultReviewMode,
       passingScore: passingScore.toFixed(2),
       status: 'draft',
       createdBy: user.id,
@@ -562,6 +579,16 @@ export async function updateExam(
       10
     );
     const maxAttempts = allowUnlimitedAttempts ? Number(existingExam.maxAttempts) || 1 : parsedMaxAttempts;
+    const hasReviewModeField = formData.has('resultReviewMode');
+    const rawReviewMode = hasReviewModeField
+      ? formData.get('resultReviewMode')?.toString().trim()
+      : undefined;
+    if (hasReviewModeField && !isValidResultReviewMode(rawReviewMode)) {
+      return { error: 'Invalid result review mode selected.' };
+    }
+    const resultReviewMode: ResultReviewMode = hasReviewModeField
+      ? (rawReviewMode as ResultReviewMode)
+      : existingExam.resultReviewMode;
     const passingScore = parseFloat(
       formData.get('passingScore')?.toString().trim() || String(existingExam.passingScore)
     );
@@ -691,16 +718,20 @@ export async function updateExam(
         durationMinutes,
         maxAttempts,
         allowUnlimitedAttempts,
+        resultReviewMode,
         passingScore: passingScore.toFixed(2),
       })
       .where(eq(exams.id, examId));
 
-    if (profile.role === 'admin') {
+    if (profile.role === 'admin' || resultReviewMode !== existingExam.resultReviewMode) {
       await logAdminActivity({
         adminId: user.id,
         adminEmail: profile.email,
         adminName: profile.full_name,
-        actionType: 'exam_update',
+        actionType:
+          resultReviewMode !== existingExam.resultReviewMode
+            ? 'exam_review_mode_update'
+            : 'exam_update',
         entityType: 'exam',
         entityId: examId,
         details: {
@@ -708,6 +739,8 @@ export async function updateExam(
           departmentId,
           examType,
           courseId,
+          previousReviewMode: existingExam.resultReviewMode,
+          resultReviewMode,
         },
       });
     }
@@ -716,6 +749,7 @@ export async function updateExam(
     revalidatePath(`/instructor/exams/${examId}`);
     revalidatePath('/admin/exams');
     revalidatePath('/instructor/exams');
+    revalidatePath('/student/results');
     return { success: true };
   } catch (err: unknown) {
     if (isForeignKeyMissingParentError(err)) {
@@ -1014,6 +1048,162 @@ export async function listExamIntegrityReviews(examId: string): Promise<{
       error: getDatabaseErrorMessage(
         err,
         err instanceof Error ? err.message : 'Failed to load examination integrity review.'
+      ),
+    };
+  }
+}
+
+export interface UpdateReviewModeResult {
+  success?: boolean;
+  resultReviewMode?: ResultReviewMode;
+  updatedAt?: string;
+  conflict?: boolean;
+  error?: string;
+}
+
+/**
+ * Configure post-submission result review policy for a single examination.
+ * Editable even after student attempts exist (does not alter historical grading or scores).
+ * Uses `SELECT ... FOR UPDATE` + optional optimistic `expectedUpdatedAt` concurrency check.
+ */
+export async function updateExamResultReviewMode(
+  examId: string,
+  mode: ResultReviewMode,
+  expectedUpdatedAt?: string | null
+): Promise<UpdateReviewModeResult> {
+  try {
+    const { user, profile } = await requireInstructor();
+
+    if (profile.role !== 'admin' && profile.role !== 'instructor') {
+      return {
+        error: 'Forbidden: Only administrators or authorized instructors may configure result review settings.',
+      };
+    }
+
+    const cleanExamId = (examId || '').trim();
+    if (!cleanExamId) {
+      return { error: 'Examination ID is required.' };
+    }
+
+    if (!isValidResultReviewMode(mode)) {
+      return { error: 'Invalid result review mode selected.' };
+    }
+
+    let expectedMs: number | null = null;
+    if (expectedUpdatedAt) {
+      const parsed = new Date(expectedUpdatedAt).getTime();
+      if (!Number.isFinite(parsed)) {
+        return { error: 'Invalid concurrency timestamp provided.' };
+      }
+      expectedMs = parsed;
+    }
+
+    const txResult = await mysqlDb.transaction(async (tx) => {
+      const [lockedExam] = await tx
+        .select({
+          id: exams.id,
+          title: exams.title,
+          departmentId: exams.departmentId,
+          resultReviewMode: exams.resultReviewMode,
+          updatedAt: exams.updatedAt,
+        })
+        .from(exams)
+        .where(eq(exams.id, cleanExamId))
+        .limit(1)
+        .for('update');
+
+      if (!lockedExam) {
+        return { error: 'Examination not found.' };
+      }
+
+      const isAuthorized = await verifyDepartmentAuthorization(
+        user.id,
+        profile.role,
+        lockedExam.departmentId
+      );
+      if (!isAuthorized) {
+        return {
+          error:
+            'Unauthorized: You are only permitted to configure result review settings within your assigned departments.',
+        };
+      }
+
+      const currentMs =
+        lockedExam.updatedAt instanceof Date
+          ? lockedExam.updatedAt.getTime()
+          : new Date(lockedExam.updatedAt).getTime();
+
+      if (expectedMs !== null && Math.abs(currentMs - expectedMs) >= 1000) {
+        return {
+          conflict: true,
+          error:
+            'Review settings were updated by another session. Please refresh the page and try again.',
+        };
+      }
+
+      const nowSecMs = Math.floor(Date.now() / 1000) * 1000;
+      const currentSecMs = Math.floor(currentMs / 1000) * 1000;
+      // Ensure `updatedAt` advances by at least 1s under MySQL TIMESTAMP(0) precision
+      // so concurrent same-second stale-tab updates reliably detect conflicts.
+      const nextUpdatedAt = new Date(Math.max(nowSecMs, currentSecMs + 1000));
+
+      await tx
+        .update(exams)
+        .set({
+          resultReviewMode: mode,
+          updatedAt: nextUpdatedAt,
+        })
+        .where(eq(exams.id, cleanExamId));
+
+      return {
+        success: true,
+        examTitle: lockedExam.title,
+        departmentId: lockedExam.departmentId,
+        previousMode: lockedExam.resultReviewMode,
+        newMode: mode,
+        updatedAt: nextUpdatedAt.toISOString(),
+      };
+    });
+
+    if (txResult.error) {
+      return {
+        error: txResult.error,
+        conflict: txResult.conflict,
+      };
+    }
+
+    await logAdminActivity({
+      adminId: user.id,
+      adminEmail: profile.email,
+      adminName: profile.full_name,
+      actionType: 'exam_review_mode_update',
+      entityType: 'exam',
+      entityId: cleanExamId,
+      details: {
+        examTitle: txResult.examTitle,
+        departmentId: txResult.departmentId,
+        actorRole: profile.role,
+        previousMode: txResult.previousMode,
+        newMode: txResult.newMode,
+      },
+    });
+
+    revalidatePath(`/admin/exams/${cleanExamId}`);
+    revalidatePath(`/instructor/exams/${cleanExamId}`);
+    revalidatePath('/admin/exams');
+    revalidatePath('/instructor/exams');
+    revalidatePath('/student/results');
+
+    return {
+      success: true,
+      resultReviewMode: txResult.newMode,
+      updatedAt: txResult.updatedAt,
+    };
+  } catch (err: unknown) {
+    return {
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'Failed to update result review settings.'
       ),
     };
   }

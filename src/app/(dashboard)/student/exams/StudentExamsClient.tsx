@@ -43,12 +43,18 @@ export function StudentExamsClient({
     return matchesSearch && matchesType;
   });
 
-  const getAvailabilityBadge = (status: StudentAvailableExam['availability_status']) => {
-    switch (status) {
+  const getAvailabilityBadge = (exam: StudentAvailableExam) => {
+    switch (exam.availability_status) {
       case 'in_progress':
         return <Badge variant="warning">In Progress</Badge>;
+      case 'awaiting_retake_authorization':
+        return <Badge variant="danger">Retake Authorization Required</Badge>;
       case 'completed':
-        return <Badge variant="info">Completed (Retake Available)</Badge>;
+        return exam.termination_retake_authorized ? (
+          <Badge variant="info">Retake Authorized</Badge>
+        ) : (
+          <Badge variant="info">Completed (Retake Available)</Badge>
+        );
       case 'attempts_exhausted':
         return <Badge variant="default">Attempts Completed</Badge>;
       default:
@@ -157,7 +163,7 @@ export function StudentExamsClient({
                           </span>
                         )}
                       </div>
-                      {getAvailabilityBadge(exam.availability_status)}
+                      {getAvailabilityBadge(exam)}
                     </div>
 
                     <h2 className="text-base font-bold text-slate-900">{exam.title}</h2>
@@ -210,7 +216,15 @@ export function StudentExamsClient({
                             ? `${exam.attempts_used} (Unlimited)`
                             : `${exam.attempts_used} / ${exam.effective_max_attempts}`}
                         </span>
-                        {exam.allow_unlimited_attempts ? (
+                        {exam.termination_hold_active ? (
+                          <span className="text-[10px] font-medium text-rose-600 block mt-1">
+                            Terminated — staff approval required
+                          </span>
+                        ) : exam.termination_retake_authorized ? (
+                          <span className="text-[10px] font-medium text-blue-600 block mt-1">
+                            Retake authorized by staff
+                          </span>
+                        ) : exam.allow_unlimited_attempts ? (
                           <span className="text-[10px] font-medium text-[#1D4ED8] block mt-1">
                             Sequential retakes open
                           </span>

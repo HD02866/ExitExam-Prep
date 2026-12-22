@@ -30,6 +30,7 @@ import {
   evaluateAndFinalizeAttempt,
   fetchAttemptDetailForStudent,
   fetchAttemptHistoryForStudent,
+  fetchAttemptReviewForStudent,
   fetchAvailableExamsForStudent,
   fetchStudentSafeQuestions,
   nowServerSecond,
@@ -37,7 +38,11 @@ import {
   syncExpiredAttemptsForStudent,
   toggleQuestionFlagForAttempt,
 } from '@/lib/db/student-exams';
-import { getIntegrityPolicy, type WarningLevel } from '@/lib/exam-integrity';
+import {
+  evaluateRetakeAuthorizationState,
+  getIntegrityPolicy,
+  type WarningLevel,
+} from '@/lib/exam-integrity';
 import type {
   ExamAttempt,
   ExamAttemptWithExam,
@@ -47,6 +52,7 @@ import type {
   OptionKey,
   Profile,
   SafeExamRoomSession,
+  StudentAttemptReviewResult,
   StudentAvailableExam,
   StudentSafeQuestion,
   ViolationEventType,
@@ -192,7 +198,11 @@ export async function startExamAttempt(examId: string): Promise<StartAttemptResu
           .orderBy(desc(examAttempts.attemptNumber)),
         tx
           .select({
+            id: examRetakeAuthorizations.id,
+            sourceAttemptId: examRetakeAuthorizations.sourceAttemptId,
             additionalAttempts: examRetakeAuthorizations.additionalAttempts,
+            revokedAt: examRetakeAuthorizations.revokedAt,
+            createdAt: examRetakeAuthorizations.createdAt,
           })
           .from(examRetakeAuthorizations)
           .where(
@@ -209,16 +219,24 @@ export async function startExamAttempt(examId: string): Promise<StartAttemptResu
         return { success: true, attemptId: activeAttempt.id, resumed: true };
       }
 
-      const isUnlimited = Boolean(exam.allowUnlimitedAttempts);
-      const authorizedExtra = retakeAuthRows.reduce(
-        (sum, row) => sum + Number(row.additionalAttempts ?? 0),
-        0
-      );
-      const effectiveMaxAttempts = Number(exam.maxAttempts) + authorizedExtra;
+      // Single authoritative rule: termination ALWAYS overrides unlimited attempts
+      const retakeEval = evaluateRetakeAuthorizationState({
+        allowUnlimitedAttempts: Boolean(exam.allowUnlimitedAttempts),
+        maxAttempts: Number(exam.maxAttempts),
+        attempts: existingAttempts.map((a) => ({
+          id: a.id,
+          attemptNumber: Number(a.attemptNumber),
+          status: a.status,
+          submittedAt: a.submittedAt,
+        })),
+        grants: retakeAuthRows,
+      });
 
-      if (!isUnlimited && existingAttempts.length >= effectiveMaxAttempts) {
+      if (!retakeEval.canStartNewAttempt) {
         return {
-          error: `Maximum attempts reached (${effectiveMaxAttempts}) for this examination.`,
+          error:
+            retakeEval.blockReason ||
+            'You are not currently permitted to start a new attempt for this examination.',
         };
       }
 
@@ -639,6 +657,28 @@ export async function getMyAttemptResult(attemptId: string): Promise<{
       error: getDatabaseErrorMessage(
         err,
         err instanceof Error ? err.message : 'Failed to retrieve attempt result.'
+      ),
+    };
+  }
+}
+
+/**
+ * Retrieve post-submission question review for an attempt owned by the authenticated student.
+ * Strictly reads `exams.result_review_mode` from MySQL; never accepts a client-provided mode.
+ */
+export async function getMyAttemptReview(attemptId: string): Promise<{
+  review: StudentAttemptReviewResult | null;
+  error?: string;
+}> {
+  try {
+    const { profile } = await requireStudentExamCaller();
+    return await fetchAttemptReviewForStudent(profile.id, attemptId);
+  } catch (err: unknown) {
+    return {
+      review: null,
+      error: getDatabaseErrorMessage(
+        err,
+        err instanceof Error ? err.message : 'Failed to retrieve attempt review.'
       ),
     };
   }

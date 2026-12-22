@@ -53,12 +53,12 @@ export function ChangePasswordForm({
   }
 
   return (
-    <div className="bg-white py-8 px-6 shadow-sm border border-slate-200 rounded-2xl sm:px-10">
+    <div className="bg-white/95 backdrop-blur-xs py-8 px-6 shadow-md border border-slate-200/90 rounded-2xl sm:px-10">
       <div className="mb-5">
-        <h2 className="text-xl font-bold text-slate-900">
+        <h2 className="text-2xl font-bold text-[#142B4D] tracking-tight">
           {mustChange ? 'Password Change Required' : 'Update Your Password'}
         </h2>
-        <p className="text-xs text-slate-500 mt-1">
+        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
           Signed in as <strong>{userName}</strong> ({userEmail})
         </p>
       </div>
@@ -93,7 +93,11 @@ export function ChangePasswordForm({
           autoComplete="new-password"
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
-          placeholder="Minimum 6 characters"
+          placeholder={
+            role === 'student'
+              ? 'Min 8 characters (uppercase, lowercase, number)'
+              : 'Min 10 characters (uppercase, lowercase, number)'
+          }
           required
         />
 

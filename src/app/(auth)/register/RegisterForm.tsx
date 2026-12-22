@@ -38,6 +38,8 @@ export function RegisterForm({ departments }: RegisterFormProps) {
 
   const [issuedRecoveryCode, setIssuedRecoveryCode] = useState<string | null>(null);
   const [pendingRedirect, setPendingRedirect] = useState<string>('/student');
+  const [sessionEstablished, setSessionEstablished] = useState(true);
+  const [sessionFallbackMessage, setSessionFallbackMessage] = useState<string | null>(null);
   const [acknowledgedSaved, setAcknowledgedSaved] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -51,8 +53,15 @@ export function RegisterForm({ departments }: RegisterFormProps) {
     setIsLoading(true);
     setErrorMessage(null);
 
-    if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters long.');
+    if (
+      password.length < 8 ||
+      !/[a-z]/.test(password) ||
+      !/[A-Z]/.test(password) ||
+      !/[0-9]/.test(password)
+    ) {
+      setErrorMessage(
+        'Password must be at least 8 characters and include uppercase, lowercase, and a number.'
+      );
       setIsLoading(false);
       return;
     }
@@ -73,8 +82,12 @@ export function RegisterForm({ departments }: RegisterFormProps) {
     }
 
     if (res.recoveryCode) {
+      const targetRedirect = res.redirectTo || '/student';
+      const hasSession = res.sessionEstablished !== false && !targetRedirect.startsWith('/login');
       setIssuedRecoveryCode(res.recoveryCode);
-      setPendingRedirect(res.redirectTo || '/student');
+      setPendingRedirect(targetRedirect);
+      setSessionEstablished(hasSession);
+      setSessionFallbackMessage(hasSession ? null : res.message || 'Your account was created, but automatic sign-in could not be verified. Please sign in after saving your recovery code.');
       setAcknowledgedSaved(false);
       setCopiedCode(false);
       setStep('recovery');
@@ -105,7 +118,7 @@ export function RegisterForm({ departments }: RegisterFormProps) {
   }
 
   return (
-    <div className="bg-white py-8 px-6 shadow-sm border border-slate-200 rounded-2xl sm:px-10">
+    <div className="bg-white/95 backdrop-blur-xs py-8 px-6 shadow-md border border-slate-200/90 rounded-2xl sm:px-10">
       <div className="flex items-center gap-2 mb-4 text-[11px] font-semibold">
         <span
           className={`px-2.5 py-1 rounded-full border ${
@@ -131,10 +144,10 @@ export function RegisterForm({ departments }: RegisterFormProps) {
       </div>
 
       <div className="mb-6">
-        <h2 className="text-xl font-bold text-slate-900">
+        <h2 className="text-2xl font-bold text-[#142B4D] tracking-tight">
           {step === 'details' ? 'Student Registration' : 'Save Your Personal Recovery Code'}
         </h2>
-        <p className="text-xs text-slate-500 mt-1">
+        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
           {step === 'details'
             ? 'Create your student account using any valid email address and set up your personal recovery code'
             : 'Store this one-time recovery code safely before entering the examination portal'}
@@ -196,8 +209,8 @@ export function RegisterForm({ departments }: RegisterFormProps) {
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
-              helperText="Use a secure password with at least 6 characters"
+              placeholder="At least 8 characters (A-Z, a-z, 0-9)"
+              helperText="Use 8+ characters with at least one uppercase letter, lowercase letter, and number"
               required
             />
 
@@ -223,14 +236,25 @@ export function RegisterForm({ departments }: RegisterFormProps) {
             </Button>
           </form>
 
-          <div className="mt-8 border-t border-slate-100 pt-6 text-center text-xs text-slate-600">
-            <span>Already have an account? </span>
-            <Link
-              href="/login"
-              className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1"
-            >
-              <ArrowLeft className="h-3 w-3" /> Back to Sign In
-            </Link>
+          <div className="mt-6 border-t border-slate-100 pt-5 text-center space-y-2.5 text-xs text-slate-600">
+            <div>
+              <span>Already have an account? </span>
+              <Link
+                href="/login"
+                className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1 hover:underline"
+              >
+                <ArrowLeft className="h-3 w-3" /> Back to Sign In
+              </Link>
+            </div>
+            <p className="text-xs text-slate-600">
+              Need help?{' '}
+              <Link
+                href="/#contact"
+                className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] hover:underline transition-colors"
+              >
+                Contact us
+              </Link>
+            </p>
           </div>
         </>
       ) : (
@@ -245,6 +269,10 @@ export function RegisterForm({ departments }: RegisterFormProps) {
               </p>
             </div>
           </div>
+
+          {!sessionEstablished && sessionFallbackMessage && (
+            <Alert type="warning" message={sessionFallbackMessage} />
+          )}
 
           <div className="p-5 rounded-xl bg-[#0F1F3A] text-white border border-[#1E3A63] space-y-3 text-center shadow-xs">
             <div className="text-[11px] uppercase tracking-wider text-blue-200/80 flex items-center justify-center gap-1.5">
@@ -300,7 +328,7 @@ export function RegisterForm({ departments }: RegisterFormProps) {
             disabled={!acknowledgedSaved}
             onClick={handleContinueAfterAcknowledge}
           >
-            Continue to Student Portal
+            {sessionEstablished ? 'Continue to Student Portal' : 'Continue to Sign In'}
             <ArrowRight className="h-4 w-4 ml-2" />
           </Button>
         </div>

@@ -10,6 +10,7 @@ import {
   checkStudentExamEligibility,
   syncExpiredAttemptsForStudent,
 } from '@/lib/db/student-exams';
+import { evaluateRetakeAuthorizationState } from '@/lib/exam-integrity';
 import { ExamInstructionsClient } from './ExamInstructionsClient';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
@@ -18,10 +19,11 @@ import { ArrowLeft, ShieldAlert } from 'lucide-react';
 export const dynamic = 'force-dynamic';
 
 interface PageProps {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
 export default async function StudentExamInstructionsPage({ params }: PageProps) {
+  const { id } = await params;
   const { profile } = await requireAuth();
 
   if (profile.role !== 'student') {
@@ -44,16 +46,16 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
   const [examExists] = await mysqlDb
     .select({ id: exams.id })
     .from(exams)
-    .where(eq(exams.id, params.id))
+    .where(eq(exams.id, id))
     .limit(1);
 
   if (!examExists) {
     notFound();
   }
 
-  await syncExpiredAttemptsForStudent(profile.id, params.id);
+  await syncExpiredAttemptsForStudent(profile.id, id);
 
-  const eligibility = await checkStudentExamEligibility(profile, params.id);
+  const eligibility = await checkStudentExamEligibility(profile, id);
   if (!eligibility.eligible || !eligibility.exam || !eligibility.department) {
     return (
       <div className="max-w-xl mx-auto py-12 text-center space-y-4">
@@ -84,30 +86,41 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
       .where(
         and(
           eq(examAttempts.studentId, profile.id),
-          eq(examAttempts.examId, params.id)
+          eq(examAttempts.examId, id)
         )
       )
       .orderBy(desc(examAttempts.attemptNumber)),
     mysqlDb
       .select({
+        id: examRetakeAuthorizations.id,
+        sourceAttemptId: examRetakeAuthorizations.sourceAttemptId,
         additionalAttempts: examRetakeAuthorizations.additionalAttempts,
+        revokedAt: examRetakeAuthorizations.revokedAt,
+        createdAt: examRetakeAuthorizations.createdAt,
       })
       .from(examRetakeAuthorizations)
       .where(
         and(
           eq(examRetakeAuthorizations.studentId, profile.id),
-          eq(examRetakeAuthorizations.examId, params.id),
+          eq(examRetakeAuthorizations.examId, id),
           isNull(examRetakeAuthorizations.revokedAt)
         )
       ),
   ]);
 
-  const authorizedExtraAttempts = retakeAuthRows.reduce(
-    (sum, row) => sum + Number(row.additionalAttempts ?? 0),
-    0
-  );
   const studentAttempts = studentAttemptsRows.map(mapExamAttemptRow);
   const mappedExam = mapExamRow(eligibility.exam);
+  const retakeState = evaluateRetakeAuthorizationState({
+    allowUnlimitedAttempts: Boolean(eligibility.exam.allowUnlimitedAttempts),
+    maxAttempts: Number(eligibility.exam.maxAttempts),
+    attempts: studentAttemptsRows.map((a) => ({
+      id: a.id,
+      attemptNumber: Number(a.attemptNumber),
+      status: a.status,
+      submittedAt: a.submittedAt,
+    })),
+    grants: retakeAuthRows,
+  });
 
   return (
     <ExamInstructionsClient
@@ -115,7 +128,10 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
       department={eligibility.department}
       course={eligibility.course ?? null}
       attempts={studentAttempts}
-      authorizedExtraAttempts={authorizedExtraAttempts}
+      authorizedExtraAttempts={retakeState.authorizedExtraAttempts}
+      terminationHoldActive={retakeState.terminationHoldActive}
+      terminationRetakeAuthorized={retakeState.terminationRetakeAuthorized}
+      startBlockReason={retakeState.blockReason}
     />
   );
 }

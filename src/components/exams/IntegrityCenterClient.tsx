@@ -114,7 +114,10 @@ export function IntegrityCenterClient({
     setActionError(null);
     setActionSuccess(null);
 
-    const parsedCount = Number.parseInt(additionalAttempts, 10) || 1;
+    const isTerminationHold = selectedAttempt.studentStats.terminationHoldActive;
+    const parsedCount = isTerminationHold
+      ? 1
+      : Number.parseInt(additionalAttempts, 10) || 1;
     const res = await authorizeAdditionalExamAttempt({
       examId: selectedAttempt.examId,
       studentId: selectedAttempt.student.id,
@@ -131,7 +134,9 @@ export function IntegrityCenterClient({
     }
 
     setActionSuccess(
-      `Authorized +${res.additionalAttempts ?? parsedCount} additional attempt(s) for ${selectedAttempt.student.fullName} on "${selectedAttempt.examTitle}" (new effective limit: ${res.newEffectiveMaxAttempts}).`
+      isTerminationHold
+        ? `Authorized 1 explicit post-termination retake attempt for ${selectedAttempt.student.fullName} on "${selectedAttempt.examTitle}". Original termination record remains preserved.`
+        : `Authorized +${res.additionalAttempts ?? parsedCount} additional attempt(s) for ${selectedAttempt.student.fullName} on "${selectedAttempt.examTitle}" (new effective limit: ${res.newEffectiveMaxAttempts}).`
     );
     setSelectedAttempt(null);
     setReason('');
@@ -307,6 +312,14 @@ export function IntegrityCenterClient({
                         <Badge variant={integrityVariant}>
                           {att.integrityStatus.replace('_', ' ')}
                         </Badge>
+                        {att.studentStats.isLatestAttempt &&
+                          att.studentStats.terminationHoldActive && (
+                            <Badge variant="danger">Awaiting Retake Authorization</Badge>
+                          )}
+                        {att.studentStats.isLatestAttempt &&
+                          att.studentStats.terminationRetakeAuthorized && (
+                            <Badge variant="info">Retake Authorized</Badge>
+                          )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -320,13 +333,16 @@ export function IntegrityCenterClient({
                         <span>• Attempt #{att.attemptNumber}</span>
                         <span>• Violations: {att.violationCount}</span>
                         <span>
-                          • Usage: {att.studentStats.attemptsUsed} /{' '}
-                          {att.studentStats.effectiveMaxAttempts}
-                          {att.studentStats.authorizedExtraAttempts > 0 && (
-                            <span className="text-emerald-700 font-semibold ml-1">
-                              (+{att.studentStats.authorizedExtraAttempts} extra)
-                            </span>
-                          )}
+                          • Usage:{' '}
+                          {att.studentStats.allowUnlimitedAttempts
+                            ? `${att.studentStats.attemptsUsed} (Unlimited)`
+                            : `${att.studentStats.attemptsUsed} / ${att.studentStats.effectiveMaxAttempts}`}
+                          {!att.studentStats.allowUnlimitedAttempts &&
+                            att.studentStats.authorizedExtraAttempts > 0 && (
+                              <span className="text-emerald-700 font-semibold ml-1">
+                                (+{att.studentStats.authorizedExtraAttempts} extra)
+                              </span>
+                            )}
                         </span>
                       </div>
                     </div>
@@ -336,17 +352,11 @@ export function IntegrityCenterClient({
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={
-                          att.studentStats.hasActiveAttempt ||
-                          att.studentStats.allowUnlimitedAttempts
-                        }
+                        disabled={!att.studentStats.canAuthorizeRetake}
                         onClick={() => openAuthorizeModal(att)}
                         title={
-                          att.studentStats.allowUnlimitedAttempts
-                            ? 'Exam allows unlimited sequential attempts'
-                            : att.studentStats.hasActiveAttempt
-                              ? 'Student has an active attempt in progress'
-                              : 'Grant additional retake attempt(s)'
+                          att.studentStats.authorizeBlockedReason ||
+                          'Grant additional retake attempt(s)'
                         }
                       >
                         <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
@@ -481,6 +491,8 @@ export function IntegrityCenterClient({
                         <p className="text-[11px] text-rose-700 bg-rose-50 px-2 py-1 rounded border border-rose-200">
                           <strong>Revoked</strong> by {item.revokedByName} — {item.revocationReason}
                         </p>
+                      ) : item.isConsumed ? (
+                        <Badge variant="default" size="sm">Consumed</Badge>
                       ) : (
                         <Badge variant="success" size="sm">Active Grant</Badge>
                       )}
@@ -542,27 +554,35 @@ export function IntegrityCenterClient({
                 <strong>Examination:</strong> [{selectedAttempt.departmentCode}] {selectedAttempt.examTitle}
               </div>
               <div>
-                <strong>Attempts Used / Effective Limit:</strong> {selectedAttempt.studentStats.attemptsUsed} /{' '}
-                {selectedAttempt.studentStats.effectiveMaxAttempts}
+                <strong>Attempts Used / Effective Limit:</strong>{' '}
+                {selectedAttempt.studentStats.allowUnlimitedAttempts
+                  ? `${selectedAttempt.studentStats.attemptsUsed} attempt(s) (Unlimited policy — termination hold active)`
+                  : `${selectedAttempt.studentStats.attemptsUsed} / ${selectedAttempt.studentStats.effectiveMaxAttempts}`}
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Additional Attempts to Grant
-              </label>
-              <select
-                value={additionalAttempts}
-                onChange={(e) => setAdditionalAttempts(e.target.value)}
-                className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
-              >
-                {[1, 2, 3, 4, 5, 10].map((num) => (
-                  <option key={num} value={String(num)}>
-                    +{num} Additional Attempt{num > 1 ? 's' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {selectedAttempt.studentStats.terminationHoldActive ? (
+              <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
+                Authorizing a terminated attempt grants <strong>1 explicit one-time post-termination retake attempt</strong> linked to Attempt #{selectedAttempt.attemptNumber}. Original termination history stays permanently preserved.
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Additional Attempts to Grant
+                </label>
+                <select
+                  value={additionalAttempts}
+                  onChange={(e) => setAdditionalAttempts(e.target.value)}
+                  className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
+                >
+                  {[1, 2, 3, 4, 5, 10].map((num) => (
+                    <option key={num} value={String(num)}>
+                      +{num} Additional Attempt{num > 1 ? 's' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <Input
               label="Mandatory Authorization Reason"

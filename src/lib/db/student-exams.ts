@@ -20,11 +20,16 @@ import {
 import {
   buildStrikeWarningMessage,
   evaluateIntegrityState,
+  evaluateRetakeAuthorizationState,
   getIntegrityPolicy,
   getViolationEventLabel,
   isValidViolationEventType,
   type WarningLevel,
 } from '@/lib/exam-integrity';
+import {
+  getResultReviewModeMeta,
+  normalizeResultReviewMode,
+} from '@/lib/result-review';
 import type {
   Course,
   Department,
@@ -32,8 +37,14 @@ import type {
   ExamAttemptWithExam,
   IntegrityPolicySummary,
   IntegrityStatus,
+  OptionKey,
   Profile,
+  StudentAttemptReviewResult,
   StudentAvailableExam,
+  StudentReviewOptionBase,
+  StudentReviewOptionWithAnswer,
+  StudentReviewQuestionWithAnswers,
+  StudentReviewQuestionWithoutAnswers,
   StudentSafeQuestion,
   ViolationEventType,
 } from '@/types/database.types';
@@ -570,8 +581,12 @@ export async function fetchAvailableExamsForStudent(
       .orderBy(desc(examAttempts.attemptNumber)),
     mysqlDb
       .select({
+        id: examRetakeAuthorizations.id,
         examId: examRetakeAuthorizations.examId,
+        sourceAttemptId: examRetakeAuthorizations.sourceAttemptId,
         additionalAttempts: examRetakeAuthorizations.additionalAttempts,
+        revokedAt: examRetakeAuthorizations.revokedAt,
+        createdAt: examRetakeAuthorizations.createdAt,
       })
       .from(examRetakeAuthorizations)
       .where(
@@ -582,12 +597,11 @@ export async function fetchAvailableExamsForStudent(
       ),
   ]);
 
-  const extraAttemptsByExam = new Map<string, number>();
+  const retakeGrantsByExam = new Map<string, (typeof retakeAuthRows)>();
   for (const row of retakeAuthRows) {
-    extraAttemptsByExam.set(
-      row.examId,
-      (extraAttemptsByExam.get(row.examId) ?? 0) + Number(row.additionalAttempts ?? 0)
-    );
+    const arr = retakeGrantsByExam.get(row.examId) ?? [];
+    arr.push(row);
+    retakeGrantsByExam.set(row.examId, arr);
   }
 
   const courseMap = new Map(deptCourseRows.map((c) => [c.id, c]));
@@ -618,12 +632,28 @@ export async function fetchAvailableExamsForStudent(
     const attemptsUsed = examAtts.length;
     const isUnlimited = Boolean(examRow.allowUnlimitedAttempts);
     const maxAttempts = Number(examRow.maxAttempts);
-    const authorizedExtra = extraAttemptsByExam.get(examRow.id) ?? 0;
-    const effectiveMaxAttempts = maxAttempts + authorizedExtra;
+    const examGrants = retakeGrantsByExam.get(examRow.id) ?? [];
+
+    const retakeEval = evaluateRetakeAuthorizationState({
+      allowUnlimitedAttempts: isUnlimited,
+      maxAttempts,
+      attempts: examAtts.map((a) => ({
+        id: a.id,
+        attemptNumber: Number(a.attemptNumber),
+        status: a.status,
+        submittedAt: a.submittedAt,
+      })),
+      grants: examGrants,
+    });
+
+    const authorizedExtra = retakeEval.authorizedExtraAttempts;
+    const effectiveMaxAttempts = retakeEval.effectiveMaxAttempts;
 
     let availabilityStatus: StudentAvailableExam['availability_status'] = 'available';
     if (activeAttempt) {
       availabilityStatus = 'in_progress';
+    } else if (retakeEval.terminationHoldActive) {
+      availabilityStatus = 'awaiting_retake_authorization';
     } else if (!isUnlimited && attemptsUsed >= effectiveMaxAttempts) {
       availabilityStatus = 'attempts_exhausted';
     } else if (latestAttempt) {
@@ -648,6 +678,7 @@ export async function fetchAvailableExamsForStudent(
       total_questions: Number(examRow.totalQuestions),
       max_attempts: maxAttempts,
       allow_unlimited_attempts: isUnlimited,
+      result_review_mode: normalizeResultReviewMode(examRow.resultReviewMode),
       authorized_extra_attempts: authorizedExtra,
       effective_max_attempts: effectiveMaxAttempts,
       passing_score: Number(examRow.passingScore),
@@ -669,7 +700,9 @@ export async function fetchAvailableExamsForStudent(
         latestAttempt?.passed !== null && latestAttempt?.passed !== undefined
           ? Boolean(latestAttempt.passed)
           : null,
-      can_start: !activeAttempt && (isUnlimited || attemptsUsed < effectiveMaxAttempts),
+      can_start: retakeEval.canStartNewAttempt,
+      termination_hold_active: retakeEval.terminationHoldActive,
+      termination_retake_authorized: retakeEval.terminationRetakeAuthorized,
       availability_status: availabilityStatus,
     };
   });
@@ -749,6 +782,7 @@ export async function fetchAttemptHistoryForStudent(
         passing_score: Number(exam.passingScore),
         max_attempts: Number(exam.maxAttempts),
         allow_unlimited_attempts: Boolean(exam.allowUnlimitedAttempts),
+        result_review_mode: normalizeResultReviewMode(exam.resultReviewMode),
         department_code: dept?.code ?? null,
         department_name: dept?.name ?? null,
         course_code: course?.code ?? null,
@@ -820,6 +854,7 @@ export async function fetchAttemptDetailForStudent(
       passing_score: Number(examRow.passingScore),
       max_attempts: Number(examRow.maxAttempts),
       allow_unlimited_attempts: Boolean(examRow.allowUnlimitedAttempts),
+      result_review_mode: normalizeResultReviewMode(examRow.resultReviewMode),
       department_code: deptRow?.code ?? null,
       department_name: deptRow?.name ?? null,
       course_code: courseRow?.code ?? null,
@@ -1267,4 +1302,284 @@ export async function recordViolationForAttempt(
   }
 
   return txResult;
+}
+
+const REVIEW_OPTION_ORDER: OptionKey[] = ['A', 'B', 'C', 'D'];
+
+/**
+ * Retrieve post-submission question review strictly scoped to `studentId` and filtered
+ * server-side according to the authoritative `exams.result_review_mode` stored in MySQL.
+ *
+ * Security guarantees:
+ *   - Ownership verified (`attemptRow.studentId === studentId`).
+ *   - Denied for `in_progress` attempts (zero answer leakage mid-exam).
+ *   - Denied for `terminated` attempts (ungraded integrity terminations).
+ *   - Mode 1 (`no_review`): does NOT query questions, options, or answers.
+ *   - Mode 2 (`review_without_answers`): never selects `explanation` or `questionOptions.isCorrect`
+ *     and constructs DTOs WITHOUT `is_submitted_correct`, `earned_points`, `correct_option_id`,
+ *     `correct_option_key`, `is_correct` on options, or `explanation`.
+ *   - Mode 3 (`review_with_answers`): includes correct option key/id and explanation.
+ */
+export async function fetchAttemptReviewForStudent(
+  studentId: string,
+  attemptId: string
+): Promise<{ review: StudentAttemptReviewResult | null; error?: string }> {
+  if (!attemptId) {
+    return { review: null, error: 'Attempt identifier is required.' };
+  }
+
+  await syncExpiredAttemptsForStudent(studentId);
+
+  const [attemptRow] = await mysqlDb
+    .select({
+      id: examAttempts.id,
+      examId: examAttempts.examId,
+      studentId: examAttempts.studentId,
+      status: examAttempts.status,
+    })
+    .from(examAttempts)
+    .where(eq(examAttempts.id, attemptId))
+    .limit(1);
+
+  if (!attemptRow) {
+    return { review: null, error: 'Examination attempt not found.' };
+  }
+
+  if (attemptRow.studentId !== studentId) {
+    return {
+      review: null,
+      error: 'Unauthorized: You may only review your own examination attempts.',
+    };
+  }
+
+  if (attemptRow.status === 'in_progress') {
+    return {
+      review: null,
+      error: 'Post-submission review is unavailable while an examination attempt is in progress.',
+    };
+  }
+
+  if (attemptRow.status === 'terminated') {
+    return {
+      review: {
+        mode: 'no_review',
+        allowed: false,
+        questions: [],
+        message: 'Post-submission question review is unavailable for terminated attempts.',
+      },
+    };
+  }
+
+  const [examRow] = await mysqlDb
+    .select({
+      id: exams.id,
+      resultReviewMode: exams.resultReviewMode,
+    })
+    .from(exams)
+    .where(eq(exams.id, attemptRow.examId))
+    .limit(1);
+
+  if (!examRow) {
+    return { review: null, error: 'Associated examination not found.' };
+  }
+
+  const mode = normalizeResultReviewMode(examRow.resultReviewMode);
+
+  // Mode 1: Fail-closed — do not even query questions, options, or student answers.
+  if (mode === 'no_review') {
+    return {
+      review: {
+        mode: 'no_review',
+        allowed: false,
+        questions: [],
+        message: getResultReviewModeMeta('no_review').studentSummary,
+      },
+    };
+  }
+
+  const includeCorrectAnswers = mode === 'review_with_answers';
+
+  const questionRows: Array<{
+    id: string;
+    questionOrder: number;
+    questionText: string;
+    points: string;
+    explanation?: string | null;
+  }> = includeCorrectAnswers
+    ? await mysqlDb
+        .select({
+          id: questions.id,
+          questionOrder: questions.questionOrder,
+          questionText: questions.questionText,
+          points: questions.points,
+          explanation: questions.explanation,
+        })
+        .from(questions)
+        .where(eq(questions.examId, examRow.id))
+        .orderBy(asc(questions.questionOrder), asc(questions.createdAt))
+    : await mysqlDb
+        .select({
+          id: questions.id,
+          questionOrder: questions.questionOrder,
+          questionText: questions.questionText,
+          points: questions.points,
+        })
+        .from(questions)
+        .where(eq(questions.examId, examRow.id))
+        .orderBy(asc(questions.questionOrder), asc(questions.createdAt));
+
+  if (questionRows.length === 0) {
+    return includeCorrectAnswers
+      ? { review: { mode: 'review_with_answers', allowed: true, questions: [] } }
+      : { review: { mode: 'review_without_answers', allowed: true, questions: [] } };
+  }
+
+  const questionIds = questionRows.map((q) => q.id);
+
+  if (includeCorrectAnswers) {
+    const [optionRows, answerRows] = await Promise.all([
+      mysqlDb
+        .select({
+          id: questionOptions.id,
+          questionId: questionOptions.questionId,
+          optionKey: questionOptions.optionKey,
+          optionText: questionOptions.optionText,
+          isCorrect: questionOptions.isCorrect,
+        })
+        .from(questionOptions)
+        .where(inArray(questionOptions.questionId, questionIds)),
+      mysqlDb
+        .select({
+          questionId: studentAnswers.questionId,
+          selectedOptionId: studentAnswers.selectedOptionId,
+          selectedOptionKey: studentAnswers.selectedOptionKey,
+        })
+        .from(studentAnswers)
+        .where(eq(studentAnswers.attemptId, attemptRow.id)),
+    ]);
+
+    const optionsByQuestion = new Map<string, (typeof optionRows)>();
+    for (const opt of optionRows) {
+      const list = optionsByQuestion.get(opt.questionId) ?? [];
+      list.push(opt);
+      optionsByQuestion.set(opt.questionId, list);
+    }
+
+    const answerByQuestion = new Map(answerRows.map((a) => [a.questionId, a]));
+
+    const fullQuestions: StudentReviewQuestionWithAnswers[] = questionRows.map((q) => {
+      const sortedOpts = [...(optionsByQuestion.get(q.id) ?? [])].sort(
+        (a, b) =>
+          REVIEW_OPTION_ORDER.indexOf(a.optionKey) -
+          REVIEW_OPTION_ORDER.indexOf(b.optionKey)
+      );
+      const ans = answerByQuestion.get(q.id) ?? null;
+      const submittedOpt = ans?.selectedOptionId
+        ? sortedOpts.find((o) => o.id === ans.selectedOptionId) ?? null
+        : null;
+      const correctOpt = sortedOpts.find((o) => Boolean(o.isCorrect)) ?? null;
+      const isSubmittedCorrect = Boolean(
+        submittedOpt && correctOpt && submittedOpt.id === correctOpt.id
+      );
+      const qPoints = Number(q.points);
+      const optionsWithAnswer: StudentReviewOptionWithAnswer[] = sortedOpts.map((opt) => ({
+        id: opt.id,
+        option_key: opt.optionKey,
+        option_text: opt.optionText,
+        is_correct: Boolean(opt.isCorrect),
+      }));
+
+      return {
+        id: q.id,
+        question_order: Number(q.questionOrder),
+        question_text: q.questionText,
+        points: qPoints,
+        options: optionsWithAnswer,
+        submitted_option_id: submittedOpt?.id ?? null,
+        submitted_option_key: submittedOpt?.optionKey ?? ans?.selectedOptionKey ?? null,
+        answered: Boolean(submittedOpt),
+        is_submitted_correct: isSubmittedCorrect,
+        earned_points: isSubmittedCorrect ? qPoints : 0,
+        correct_option_id: correctOpt?.id ?? null,
+        correct_option_key: correctOpt?.optionKey ?? null,
+        explanation: 'explanation' in q ? (q.explanation ?? null) : null,
+      };
+    });
+
+    return {
+      review: {
+        mode: 'review_with_answers',
+        allowed: true,
+        questions: fullQuestions,
+      },
+    };
+  }
+
+  // Mode 2: Do not select `questionOptions.isCorrect` or calculate correctness internally.
+  // Strictly omit `is_submitted_correct`, `earned_points`, `is_correct`, `correct_option_id`,
+  // `correct_option_key`, and `explanation`.
+  const [optionRows, answerRows] = await Promise.all([
+    mysqlDb
+      .select({
+        id: questionOptions.id,
+        questionId: questionOptions.questionId,
+        optionKey: questionOptions.optionKey,
+        optionText: questionOptions.optionText,
+      })
+      .from(questionOptions)
+      .where(inArray(questionOptions.questionId, questionIds)),
+    mysqlDb
+      .select({
+        questionId: studentAnswers.questionId,
+        selectedOptionId: studentAnswers.selectedOptionId,
+        selectedOptionKey: studentAnswers.selectedOptionKey,
+      })
+      .from(studentAnswers)
+      .where(eq(studentAnswers.attemptId, attemptRow.id)),
+  ]);
+
+  const optionsByQuestion = new Map<string, (typeof optionRows)>();
+  for (const opt of optionRows) {
+    const list = optionsByQuestion.get(opt.questionId) ?? [];
+    list.push(opt);
+    optionsByQuestion.set(opt.questionId, list);
+  }
+
+  const answerByQuestion = new Map(answerRows.map((a) => [a.questionId, a]));
+
+  const redactedQuestions: StudentReviewQuestionWithoutAnswers[] = questionRows.map((q) => {
+    const sortedOpts = [...(optionsByQuestion.get(q.id) ?? [])].sort(
+      (a, b) =>
+        REVIEW_OPTION_ORDER.indexOf(a.optionKey) -
+        REVIEW_OPTION_ORDER.indexOf(b.optionKey)
+    );
+    const ans = answerByQuestion.get(q.id) ?? null;
+    const submittedOpt = ans?.selectedOptionId
+      ? sortedOpts.find((o) => o.id === ans.selectedOptionId) ?? null
+      : null;
+    const baseOptions: StudentReviewOptionBase[] = sortedOpts.map((opt) => ({
+      id: opt.id,
+      option_key: opt.optionKey,
+      option_text: opt.optionText,
+    }));
+
+    return {
+      id: q.id,
+      question_order: Number(q.questionOrder),
+      question_text: q.questionText,
+      points: Number(q.points),
+      options: baseOptions,
+      submitted_option_id: submittedOpt?.id ?? null,
+      submitted_option_key: submittedOpt?.optionKey ?? ans?.selectedOptionKey ?? null,
+      answered: Boolean(submittedOpt),
+    };
+  });
+
+  return {
+    review: {
+      mode: 'review_without_answers',
+      allowed: true,
+      questions: redactedQuestions,
+    },
+  };
 }

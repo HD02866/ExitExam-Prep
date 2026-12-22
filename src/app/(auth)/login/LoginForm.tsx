@@ -13,8 +13,13 @@ export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectPath = searchParams.get('redirect');
+  const reasonParam = searchParams.get('reason');
   const initialMessage = searchParams.get('message');
-  const initialError = searchParams.get('error');
+  const initialError =
+    searchParams.get('error') ||
+    (reasonParam === 'session_expired'
+      ? 'Your session expired due to inactivity or was signed out. Please sign in again.'
+      : null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
@@ -54,10 +59,10 @@ export function LoginForm() {
   }
 
   return (
-    <div className="bg-white py-8 px-6 shadow-sm border border-slate-200 rounded-2xl sm:px-10">
+    <div className="bg-white/95 backdrop-blur-xs py-8 px-6 shadow-md border border-slate-200/90 rounded-2xl sm:px-10">
       <div className="mb-6">
-        <h2 className="text-xl font-bold text-slate-900">Sign in to your account</h2>
-        <p className="text-xs text-slate-500 mt-1">
+        <h2 className="text-2xl font-bold text-[#142B4D] tracking-tight">Sign in to your account</h2>
+        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
           Access your exams, courses, and department resources
         </p>
       </div>
@@ -89,15 +94,6 @@ export function LoginForm() {
           required
         />
 
-        <div className="flex items-center justify-between text-xs pt-1">
-          <Link
-            href="/reset-password"
-            className="font-medium text-[#1D4ED8] hover:text-[#1E40AF] transition-colors"
-          >
-            Forgot your password?
-          </Link>
-        </div>
-
         <Button
           type="submit"
           variant="primary"
@@ -108,16 +104,36 @@ export function LoginForm() {
           <LogIn className="h-4 w-4 mr-2" />
           Sign In
         </Button>
+
+        <div className="flex items-center justify-center text-xs pt-2">
+          <Link
+            href="/reset-password"
+            className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] hover:underline transition-colors"
+          >
+            Forgot your password?
+          </Link>
+        </div>
       </form>
 
-      <div className="mt-8 border-t border-slate-100 pt-6 text-center text-xs text-slate-600">
-        <span>Are you a university student without an account? </span>
-        <Link
-          href="/register"
-          className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1"
-        >
-          Register here <ArrowRight className="h-3 w-3" />
-        </Link>
+      <div className="mt-6 border-t border-slate-100 pt-5 text-center space-y-2.5 text-xs text-slate-600">
+        <div>
+          <span>Are you a university student without an account? </span>
+          <Link
+            href="/register"
+            className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] inline-flex items-center gap-1 hover:underline"
+          >
+            Register here <ArrowRight className="h-3 w-3" />
+          </Link>
+        </div>
+        <p className="text-xs text-slate-600">
+          Need help?{' '}
+          <Link
+            href="/#contact"
+            className="font-semibold text-[#1D4ED8] hover:text-[#1E40AF] hover:underline transition-colors"
+          >
+            Contact us
+          </Link>
+        </p>
       </div>
     </div>
   );

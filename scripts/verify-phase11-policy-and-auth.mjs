@@ -291,6 +291,7 @@ fs.writeFileSync(
         path.join(repoRoot, 'src/actions/exams.ts'),
         path.join(repoRoot, 'src/actions/questions.ts'),
         path.join(repoRoot, 'src/actions/attempts.ts'),
+        path.join(repoRoot, 'src/actions/integrity.ts'),
         path.join(repoRoot, 'src/lib/db/student-exams.ts'),
         path.join(repoRoot, 'src/lib/exam-integrity.ts'),
         path.join(repoRoot, 'src/lib/email/mailer.ts'),
@@ -368,6 +369,7 @@ const deptActions = require(path.join(tmpBuildDir, 'actions/departments.js'));
 const examActions = require(path.join(tmpBuildDir, 'actions/exams.js'));
 const questionActions = require(path.join(tmpBuildDir, 'actions/questions.js'));
 const attemptActions = require(path.join(tmpBuildDir, 'actions/attempts.js'));
+const integrityActions = require(path.join(tmpBuildDir, 'actions/integrity.js'));
 const studentExamLib = require(path.join(tmpBuildDir, 'lib/db/student-exams.js'));
 const mailerLib = require(path.join(tmpBuildDir, 'lib/email/mailer.js'));
 const challengeLib = require(path.join(tmpBuildDir, 'lib/auth-challenges.js'));
@@ -806,10 +808,32 @@ try {
     'Terminated attempt blocks answer saves, flag edits, submission manipulation, and resume, and renders termination reason on result page'
   );
 
+  const start2Blocked = await attemptActions.startExamAttempt(exRes.examId);
+  assert(
+    Boolean(
+      start2Blocked.error && /terminated|explicitly authorize a retake/i.test(start2Blocked.error)
+    ),
+    'Terminated attempt blocks starting Attempt #2 until staff explicitly authorizes a retake'
+  );
+
+  currentRequestCookie = admin.cookie;
+  const auth2 = await integrityActions.authorizeAdditionalExamAttempt({
+    examId: exRes.examId,
+    studentId: student1.id,
+    sourceAttemptId: att1Id,
+    reason: 'Phase 11 verification: authorized post-termination retake attempt #2',
+    additionalAttempts: 1,
+  });
+  assert(
+    auth2.success === true,
+    'Admin can explicitly authorize a retake after a terminated attempt'
+  );
+
+  currentRequestCookie = student1.cookie;
   const start2 = await attemptActions.startExamAttempt(exRes.examId);
   assert(
     start2.success === true && start2.attemptId !== att1Id && start2.resumed === false,
-    'Retake after termination creates a new attempt (#2) instead of resuming terminated Attempt #1'
+    'Authorized retake after termination creates a new attempt (#2) instead of resuming terminated Attempt #1'
   );
   await attemptActions.recordExamViolation(start2.attemptId, 'tab_hidden', `p11_${runTag}_2_1`);
   await attemptActions.recordExamViolation(start2.attemptId, 'tab_hidden', `p11_${runTag}_2_2`);
@@ -817,8 +841,8 @@ try {
 
   const start3Blocked = await attemptActions.startExamAttempt(exRes.examId);
   assert(
-    Boolean(start3Blocked.error && /Maximum attempts reached \(2\)/i.test(start3Blocked.error)),
-    'Terminated attempts count strictly against exam-configured max_attempts limit'
+    Boolean(start3Blocked.error && /terminated|explicitly authorize a retake/i.test(start3Blocked.error)),
+    'Second terminated attempt again requires explicit staff authorization before another attempt'
   );
 
   currentRequestCookie = admin.cookie;

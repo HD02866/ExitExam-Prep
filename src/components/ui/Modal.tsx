@@ -62,11 +62,11 @@ export const Modal: React.FC<ModalProps> = ({
       >
         <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <h3 id={titleId} className="text-base font-semibold text-slate-900">
+            <h3 id={titleId} className="text-base font-semibold text-[#142B4D]">
               {title}
             </h3>
             {description && (
-              <p id={descId} className="text-xs text-slate-500 mt-0.5">
+              <p id={descId} className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                 {description}
               </p>
             )}

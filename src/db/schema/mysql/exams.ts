@@ -43,6 +43,13 @@ export const exams = mysqlTable(
     totalQuestions: int('total_questions').default(0).notNull(),
     maxAttempts: int('max_attempts').default(1).notNull(),
     allowUnlimitedAttempts: boolean('allow_unlimited_attempts').default(false).notNull(),
+    resultReviewMode: mysqlEnum('result_review_mode', [
+      'no_review',
+      'review_without_answers',
+      'review_with_answers',
+    ])
+      .default('no_review')
+      .notNull(),
     passingScore: decimal('passing_score', { precision: 5, scale: 2 }).default('50.00').notNull(),
     status: mysqlEnum('status', ['draft', 'published', 'archived']).default('draft').notNull(),
     createdBy: varchar('created_by', { length: 36 })
@@ -70,6 +77,10 @@ export const exams = mysqlTable(
     check(
       'check_exam_type_course',
       sql`(${table.examType} = 'course_exam' AND ${table.courseId} IS NOT NULL) OR (${table.examType} = 'exit_exam')`
+    ),
+    check(
+      'check_exam_result_review_mode',
+      sql`${table.resultReviewMode} IN ('no_review', 'review_without_answers', 'review_with_answers')`
     ),
   ]
 );

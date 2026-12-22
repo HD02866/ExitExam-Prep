@@ -21,16 +21,17 @@ import { ArrowLeft, ShieldAlert } from 'lucide-react';
 export const dynamic = 'force-dynamic';
 
 interface PageProps {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
 export default async function InstructorExamDetailPage({ params }: PageProps) {
+  const { id } = await params;
   const { profile } = await requireInstructor();
 
   const [examRow] = await mysqlDb
     .select()
     .from(exams)
-    .where(eq(exams.id, params.id))
+    .where(eq(exams.id, id))
     .limit(1);
 
   if (!examRow) {
@@ -71,9 +72,9 @@ export default async function InstructorExamDetailPage({ params }: PageProps) {
   }
 
   const [questionList, assignedDepartments, integrityRes] = await Promise.all([
-    fetchQuestionsWithOptionsForExam(params.id),
+    fetchQuestionsWithOptionsForExam(id),
     getInstructorAssignedDepartments(profile.id),
-    fetchExamIntegrityReview(params.id, profile.id, profile.role),
+    fetchExamIntegrityReview(id, profile.id, profile.role),
   ]);
 
   const deptIds = assignedDepartments.map((d) => d.id);
