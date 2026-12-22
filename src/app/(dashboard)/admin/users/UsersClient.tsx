@@ -635,7 +635,7 @@ export function UsersClient({ initialProfiles, departments, currentAdminId }: Us
             label="Temporary Password"
             name="password"
             type="password"
-            placeholder="Minimum 6 characters"
+            placeholder="Min 8+ student / 10+ staff (A-Z, a-z, 0-9)"
             required
           />
 
@@ -812,7 +812,7 @@ export function UsersClient({ initialProfiles, departments, currentAdminId }: Us
                 type="password"
                 value={tempPassword}
                 onChange={(e) => setTempPassword(e.target.value)}
-                placeholder="Enter temporary password (min 6 characters)"
+                placeholder="Min 8+ student / 10+ staff (A-Z, a-z, 0-9)"
                 required
               />
               <Button type="submit" variant="outline" size="sm" isLoading={isLoading}>

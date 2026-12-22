@@ -13,8 +13,13 @@ export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectPath = searchParams.get('redirect');
+  const reasonParam = searchParams.get('reason');
   const initialMessage = searchParams.get('message');
-  const initialError = searchParams.get('error');
+  const initialError =
+    searchParams.get('error') ||
+    (reasonParam === 'session_expired'
+      ? 'Your session expired due to inactivity or was signed out. Please sign in again.'
+      : null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError);

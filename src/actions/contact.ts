@@ -12,6 +12,7 @@ import {
 import { logAdminActivity } from '@/lib/activity-logger';
 import { requireAdmin } from '@/lib/auth-helpers';
 import { EMAIL_REGEX, normalizeEmail } from '@/lib/auth-challenges';
+import { getTrustedClientIp } from '@/lib/request-security';
 import { getDatabaseErrorMessage } from '@/lib/db/errors';
 import { sanitizeMessageBody, sanitizeSingleLine } from '@/lib/db/messages';
 import { nowServerSecond } from '@/lib/db/student-exams';
@@ -70,23 +71,8 @@ function checkInMemoryRateLimit(keys: Array<{ key: string; limit: number }>): bo
 }
 
 async function getContactClientIp(): Promise<string | null> {
-  if (process.env.AUTH_TRUST_PROXY !== 'true') {
-    return null;
-  }
   try {
-    const hdrs = await headers();
-    const xRealIp = hdrs.get('x-real-ip')?.trim();
-    if (xRealIp) return xRealIp.slice(0, 64);
-    const xff = hdrs.get('x-forwarded-for');
-    if (xff) {
-      const hops = xff
-        .split(',')
-        .map((h) => h.trim())
-        .filter(Boolean);
-      const rightmost = hops.at(-1);
-      return rightmost ? rightmost.slice(0, 64) : null;
-    }
-    return null;
+    return getTrustedClientIp(await headers());
   } catch {
     return null;
   }

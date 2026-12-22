@@ -1,6 +1,11 @@
 import Link from 'next/link';
 import { requireAuth } from '@/lib/auth-helpers';
-import { fetchAttemptDetailForStudent } from '@/lib/db/student-exams';
+import {
+  fetchAttemptDetailForStudent,
+  fetchAttemptReviewForStudent,
+} from '@/lib/db/student-exams';
+import { getResultReviewModeMeta } from '@/lib/result-review';
+import type { StudentAttemptReviewResult } from '@/types/database.types';
 import { Alert } from '@/components/ui/Alert';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -100,6 +105,15 @@ export default async function StudentAttemptResultDetailPage({ params }: PagePro
   const passed = attempt.passed === true && attempt.status !== 'terminated';
   const isTerminated = attempt.status === 'terminated';
   const unansweredCount = Math.max(0, attempt.total_questions - attempt.answered_count);
+  const reviewModeMeta = getResultReviewModeMeta(attempt.result_review_mode);
+
+  let reviewResult: StudentAttemptReviewResult | null = null;
+  if (!isTerminated && attempt.result_review_mode !== 'no_review') {
+    const revRes = await fetchAttemptReviewForStudent(profile.id, attemptId);
+    if (revRes.review) {
+      reviewResult = revRes.review;
+    }
+  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -269,10 +283,171 @@ export default async function StudentAttemptResultDetailPage({ params }: PagePro
             <XCircle className="h-4 w-4 text-rose-500 shrink-0" />
           )}
           <span>
-            Answer keys and grading explanations are protected and not displayed on standard score reports.
+            {isTerminated
+              ? 'Post-submission question review is unavailable for terminated attempts.'
+              : reviewModeMeta.studentSummary}
           </span>
         </div>
       </div>
+
+      {/* Configurable Post-Submission Question Review (server-side filtered) */}
+      {!isTerminated && reviewResult && reviewResult.allowed && (
+        <section
+          aria-labelledby="question-review-heading"
+          className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+            <div>
+              <h2
+                id="question-review-heading"
+                className="text-base font-bold text-slate-900"
+              >
+                Question-by-Question Review
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {reviewResult.mode === 'review_with_answers'
+                  ? 'Showing your submitted answers, correctness, correct answer keys, and explanations.'
+                  : 'Showing the questions and your submitted answers. Correctness, correct answer keys, and explanations remain hidden.'}
+              </p>
+            </div>
+            <Badge
+              variant={
+                reviewResult.mode === 'review_with_answers' ? 'success' : 'info'
+              }
+            >
+              {reviewResult.mode === 'review_with_answers'
+                ? 'Full Review'
+                : 'Review (No Answer Key)'}
+            </Badge>
+          </div>
+
+          {reviewResult.questions.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              No questions are available to review for this examination.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {reviewResult.questions.map((q) => {
+                const isFullReview = reviewResult.mode === 'review_with_answers';
+                const isSubmittedCorrect =
+                  isFullReview && 'is_submitted_correct' in q && Boolean(q.is_submitted_correct);
+
+                const statusBadge = !q.answered ? (
+                  <Badge variant="default">Unanswered</Badge>
+                ) : isFullReview ? (
+                  isSubmittedCorrect ? (
+                    <Badge variant="success">Correct</Badge>
+                  ) : (
+                    <Badge variant="danger">Incorrect</Badge>
+                  )
+                ) : (
+                  <Badge variant="info">Answered</Badge>
+                );
+
+                return (
+                  <div
+                    key={q.id}
+                    className="rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3 bg-slate-50/40"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex h-6 min-w-6 px-2 items-center justify-center rounded-md bg-slate-900 text-white font-mono text-xs font-bold">
+                          Q{q.question_order}
+                        </span>
+                        {statusBadge}
+                      </div>
+                      <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                        {isFullReview && 'earned_points' in q
+                          ? `${q.earned_points} / ${q.points} pt${q.points !== 1 ? 's' : ''}`
+                          : `${q.points} pt${q.points !== 1 ? 's' : ''}`}
+                      </span>
+                    </div>
+
+                    <p className="text-sm font-semibold text-slate-900 leading-relaxed whitespace-pre-wrap">
+                      {q.question_text}
+                    </p>
+
+                    <div className="space-y-2">
+                      {q.options.map((opt) => {
+                        const isSubmittedChoice = q.submitted_option_id === opt.id;
+                        const isCorrectOption =
+                          isFullReview && 'is_correct' in opt && Boolean(opt.is_correct);
+
+                        let optionClasses = 'border-slate-200 bg-white text-slate-700';
+                        let keyBadgeClasses = 'bg-slate-200 text-slate-700';
+                        let yourAnswerPillClasses = 'bg-blue-100 text-[#1D4ED8]';
+
+                        if (isFullReview) {
+                          if (isSubmittedChoice && isSubmittedCorrect) {
+                            optionClasses =
+                              'border-emerald-500 bg-emerald-50 text-emerald-950 font-semibold';
+                            keyBadgeClasses = 'bg-emerald-600 text-white';
+                            yourAnswerPillClasses = 'bg-emerald-100 text-emerald-800';
+                          } else if (isSubmittedChoice && !isSubmittedCorrect) {
+                            optionClasses =
+                              'border-rose-400 bg-rose-50 text-rose-950 font-semibold';
+                            keyBadgeClasses = 'bg-rose-600 text-white';
+                            yourAnswerPillClasses = 'bg-rose-100 text-rose-800';
+                          } else if (isCorrectOption) {
+                            optionClasses =
+                              'border-emerald-500 bg-emerald-50/70 text-emerald-950 font-semibold';
+                            keyBadgeClasses = 'bg-emerald-600 text-white';
+                          }
+                        } else if (isSubmittedChoice) {
+                          optionClasses =
+                            'border-[#1D4ED8] bg-blue-50/70 text-slate-900 font-semibold';
+                          keyBadgeClasses = 'bg-[#1D4ED8] text-white';
+                        }
+
+                        return (
+                          <div
+                            key={opt.id}
+                            className={`p-3 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${optionClasses}`}
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className={`h-5 w-5 rounded font-mono text-[10px] font-bold flex items-center justify-center shrink-0 ${keyBadgeClasses}`}
+                              >
+                                {opt.option_key}
+                              </span>
+                              <span>{opt.option_text}</span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isSubmittedChoice && (
+                                <span
+                                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${yourAnswerPillClasses}`}
+                                >
+                                  Your Answer
+                                </span>
+                              )}
+                              {isCorrectOption && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                  Correct Answer
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {isFullReview &&
+                      'explanation' in q &&
+                      typeof q.explanation === 'string' &&
+                      q.explanation.trim().length > 0 && (
+                        <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200 text-xs text-amber-950">
+                          <span className="font-bold">Explanation: </span>
+                          {q.explanation}
+                        </div>
+                      )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
   getInstructorAssignedDepartments,
   verifyDepartmentAuthorization,
 } from '@/lib/db/exams';
+import { evaluateRetakeAuthorizationState } from '@/lib/exam-integrity';
 import type {
   AttemptStatus,
   IntegrityStatus,
@@ -33,6 +34,11 @@ export interface IntegrityReviewStudentStats {
   authorizedExtraAttempts: number;
   effectiveMaxAttempts: number;
   hasActiveAttempt: boolean;
+  terminationHoldActive: boolean;
+  terminationRetakeAuthorized: boolean;
+  isLatestAttempt: boolean;
+  canAuthorizeRetake: boolean;
+  authorizeBlockedReason: string | null;
 }
 
 export interface IntegrityReviewAttemptItem {
@@ -82,6 +88,7 @@ export interface IntegrityRetakeAuthorizationItem {
   revokedByName: string | null;
   revokedByEmail: string | null;
   revocationReason: string | null;
+  isConsumed: boolean;
   canRevoke: boolean;
   createdAt: string;
 }
@@ -231,22 +238,47 @@ async function hydrateIntegrityDataset(
     attemptRows.map((a) => [a.id, Number(a.attemptNumber)])
   );
 
-  // Per-(student, exam) totals so retake authorization knows real attempt limits & active sessions
-  const attemptCountByPair = new Map<string, number>();
-  const activeAttemptByPair = new Map<string, boolean>();
+  // Per-(student, exam) grouping so shared evaluateRetakeAuthorizationState drives all flags
+  const attemptsByPair = new Map<string, typeof attemptRows>();
   for (const att of attemptRows) {
     const key = `${att.studentId}:${att.examId}`;
-    attemptCountByPair.set(key, (attemptCountByPair.get(key) ?? 0) + 1);
-    if (att.status === 'in_progress') {
-      activeAttemptByPair.set(key, true);
-    }
+    const list = attemptsByPair.get(key) ?? [];
+    list.push(att);
+    attemptsByPair.set(key, list);
   }
 
-  const extraByPair = new Map<string, number>();
+  const grantsByPair = new Map<string, typeof retakeRows>();
   for (const r of retakeRows) {
-    if (r.revokedAt) continue;
     const key = `${r.studentId}:${r.examId}`;
-    extraByPair.set(key, (extraByPair.get(key) ?? 0) + Number(r.additionalAttempts ?? 0));
+    const list = grantsByPair.get(key) ?? [];
+    list.push(r);
+    grantsByPair.set(key, list);
+  }
+
+  const evalByPair = new Map<string, ReturnType<typeof evaluateRetakeAuthorizationState>>();
+  for (const [key, pairAtts] of attemptsByPair.entries()) {
+    const sampleExam = examMap.get(pairAtts[0].examId)!;
+    const pairGrants = grantsByPair.get(key) ?? [];
+    evalByPair.set(
+      key,
+      evaluateRetakeAuthorizationState({
+        allowUnlimitedAttempts: Boolean(sampleExam.allowUnlimitedAttempts),
+        maxAttempts: Number(sampleExam.maxAttempts),
+        attempts: pairAtts.map((a) => ({
+          id: a.id,
+          attemptNumber: Number(a.attemptNumber),
+          status: a.status,
+          submittedAt: a.submittedAt,
+        })),
+        grants: pairGrants.map((g) => ({
+          id: g.id,
+          sourceAttemptId: g.sourceAttemptId ?? null,
+          additionalAttempts: Number(g.additionalAttempts ?? 0),
+          revokedAt: g.revokedAt,
+          createdAt: g.createdAt,
+        })),
+      })
+    );
   }
 
   const attempts: IntegrityReviewAttemptItem[] = attemptRows.map((att) => {
@@ -255,7 +287,25 @@ async function hydrateIntegrityDataset(
     const student = studentMap.get(att.studentId);
     const key = `${att.studentId}:${att.examId}`;
     const baseMax = Number(exam.maxAttempts);
-    const extra = extraByPair.get(key) ?? 0;
+    const pairAtts = attemptsByPair.get(key) ?? [att];
+    const evalState =
+      evalByPair.get(key) ??
+      evaluateRetakeAuthorizationState({
+        allowUnlimitedAttempts: Boolean(exam.allowUnlimitedAttempts),
+        maxAttempts: baseMax,
+        attempts: pairAtts.map((a) => ({
+          id: a.id,
+          attemptNumber: Number(a.attemptNumber),
+          status: a.status,
+          submittedAt: a.submittedAt,
+        })),
+        grants: [],
+      });
+    const isLatestAttempt = evalState.latestAttemptId === att.id;
+    const canAuthorizeOnRow = evalState.canAuthorizeRetake && isLatestAttempt;
+    const rowBlockedReason = !isLatestAttempt
+      ? 'Use the student’s latest attempt record to authorize a retake.'
+      : evalState.authorizeBlockedReason;
 
     return {
       attemptId: att.id,
@@ -283,12 +333,17 @@ async function hydrateIntegrityDataset(
         username: student?.username ?? null,
       },
       studentStats: {
-        attemptsUsed: attemptCountByPair.get(key) ?? 1,
+        attemptsUsed: pairAtts.length,
         baseMaxAttempts: baseMax,
         allowUnlimitedAttempts: Boolean(exam.allowUnlimitedAttempts),
-        authorizedExtraAttempts: extra,
-        effectiveMaxAttempts: baseMax + extra,
-        hasActiveAttempt: Boolean(activeAttemptByPair.get(key)),
+        authorizedExtraAttempts: evalState.authorizedExtraAttempts,
+        effectiveMaxAttempts: evalState.effectiveMaxAttempts,
+        hasActiveAttempt: evalState.hasActiveAttempt,
+        terminationHoldActive: evalState.terminationHoldActive,
+        terminationRetakeAuthorized: evalState.terminationRetakeAuthorized,
+        isLatestAttempt,
+        canAuthorizeRetake: canAuthorizeOnRow,
+        authorizeBlockedReason: rowBlockedReason,
       },
       events: eventsByAttempt.get(att.id) ?? [],
     };
@@ -299,16 +354,32 @@ async function hydrateIntegrityDataset(
     const dept = exam ? deptMap.get(exam.departmentId) : undefined;
     const student = studentMap.get(r.studentId);
     const key = `${r.studentId}:${r.examId}`;
-    const attemptsUsed = attemptCountByPair.get(key) ?? 0;
-    const hasActive = Boolean(activeAttemptByPair.get(key));
-    const currentExtra = extraByPair.get(key) ?? 0;
+    const pairAtts = attemptsByPair.get(key) ?? [];
+    const evalState = evalByPair.get(key);
+    const attemptsUsed = pairAtts.length;
+    const hasActive = Boolean(evalState?.hasActiveAttempt);
+    const currentExtra = evalState?.authorizedExtraAttempts ?? 0;
     const withoutThisMax =
       Number(exam?.maxAttempts ?? 1) + Math.max(0, currentExtra - Number(r.additionalAttempts ?? 0));
     const isRevoked = Boolean(r.revokedAt);
-    const canRevoke =
-      !isRevoked &&
-      !hasActive &&
-      (Boolean(exam?.allowUnlimitedAttempts) || attemptsUsed <= withoutThisMax);
+
+    let isConsumed = false;
+    if (!isRevoked) {
+      if (r.sourceAttemptId) {
+        const sourceNum = attemptNumberMap.get(r.sourceAttemptId);
+        if (
+          sourceNum !== undefined &&
+          pairAtts.some((a) => Number(a.attemptNumber) > sourceNum)
+        ) {
+          isConsumed = true;
+        }
+      }
+      if (!isConsumed && !exam?.allowUnlimitedAttempts && attemptsUsed > withoutThisMax) {
+        isConsumed = true;
+      }
+    }
+
+    const canRevoke = !isRevoked && !hasActive && !isConsumed;
 
     return {
       id: r.id,
@@ -333,6 +404,7 @@ async function hydrateIntegrityDataset(
       revokedByName: r.revokedByName ?? null,
       revokedByEmail: r.revokedByEmail ?? null,
       revocationReason: r.revocationReason ?? null,
+      isConsumed,
       canRevoke,
       createdAt: toIso(r.createdAt),
     };

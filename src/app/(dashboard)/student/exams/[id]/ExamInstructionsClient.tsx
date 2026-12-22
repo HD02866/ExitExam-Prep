@@ -34,6 +34,9 @@ interface ExamInstructionsClientProps {
   course: Course | null;
   attempts: ExamAttempt[];
   authorizedExtraAttempts?: number;
+  terminationHoldActive?: boolean;
+  terminationRetakeAuthorized?: boolean;
+  startBlockReason?: string | null;
 }
 
 export function ExamInstructionsClient({
@@ -42,6 +45,9 @@ export function ExamInstructionsClient({
   course,
   attempts,
   authorizedExtraAttempts = 0,
+  terminationHoldActive = false,
+  terminationRetakeAuthorized = false,
+  startBlockReason = null,
 }: ExamInstructionsClientProps) {
   const router = useRouter();
   const { isDark, toggleTheme } = useExamTheme();
@@ -57,7 +63,10 @@ export function ExamInstructionsClient({
   const attemptsRemaining = isUnlimited
     ? Number.POSITIVE_INFINITY
     : Math.max(0, effectiveMaxAttempts - attemptsUsed);
-  const canStartNew = !activeAttempt && (isUnlimited || attemptsRemaining > 0);
+  const canStartNew =
+    !activeAttempt &&
+    !terminationHoldActive &&
+    (isUnlimited || attemptsRemaining > 0);
 
   async function requestFullscreenSafely() {
     try {
@@ -136,6 +145,25 @@ export function ExamInstructionsClient({
       </div>
 
       {error && <Alert type="error" title="Cannot Start Examination" message={error} />}
+
+      {terminationHoldActive && (
+        <Alert
+          type="error"
+          title="Retake Authorization Required"
+          message={
+            startBlockReason ||
+            'Your previous examination attempt was terminated due to integrity violations. An administrator or authorized instructor must explicitly authorize a retake before you can start another attempt.'
+          }
+        />
+      )}
+
+      {!terminationHoldActive && terminationRetakeAuthorized && (
+        <Alert
+          type="info"
+          title="Retake Authorized by Staff"
+          message="An administrator or authorized instructor has explicitly authorized a new retake attempt following your previous terminated attempt. Your previous termination record remains preserved."
+        />
+      )}
 
       <div className={`rounded-2xl border shadow-xs overflow-hidden ${cardSurface}`}>
         <div className="p-6 sm:p-8 border-b border-[#1E3A63] bg-gradient-to-r from-[#0F1F3A] via-[#142B4D] to-[#1E3A8A] text-white space-y-4">
@@ -270,13 +298,17 @@ export function ExamInstructionsClient({
             <span className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {activeAttempt
                 ? `Active Attempt #${activeAttempt.attempt_number} is currently in progress.`
-                : isUnlimited
-                  ? attemptsUsed > 0
-                    ? 'Unlimited sequential retakes enabled. Another attempt is available now.'
-                    : 'Unlimited sequential attempts policy active.'
-                  : attemptsRemaining > 0
-                    ? `${attemptsRemaining} attempt(s) remaining.`
-                    : 'You have used all permitted attempts for this examination.'}
+                : terminationHoldActive
+                  ? 'Retake blocked pending explicit staff authorization after termination.'
+                  : terminationRetakeAuthorized
+                    ? 'Staff retake authorization granted. You may start your new attempt now.'
+                    : isUnlimited
+                      ? attemptsUsed > 0
+                        ? 'Unlimited sequential retakes enabled. Another attempt is available now.'
+                        : 'Unlimited sequential attempts policy active.'
+                      : attemptsRemaining > 0
+                        ? `${attemptsRemaining} attempt(s) remaining.`
+                        : 'You have used all permitted attempts for this examination.'}
             </span>
 
             {activeAttempt || canStartNew ? (

@@ -93,7 +93,11 @@ export function ChangePasswordForm({
           autoComplete="new-password"
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
-          placeholder="Minimum 6 characters"
+          placeholder={
+            role === 'student'
+              ? 'Min 8 characters (uppercase, lowercase, number)'
+              : 'Min 10 characters (uppercase, lowercase, number)'
+          }
           required
         />
 

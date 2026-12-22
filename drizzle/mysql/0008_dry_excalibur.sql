@@ -1,0 +1,2 @@
+ALTER TABLE `exams` ADD `result_review_mode` enum('no_review','review_without_answers','review_with_answers') DEFAULT 'no_review' NOT NULL;--> statement-breakpoint
+ALTER TABLE `exams` ADD CONSTRAINT `check_exam_result_review_mode` CHECK (`exams`.`result_review_mode` IN ('no_review', 'review_without_answers', 'review_with_answers'));

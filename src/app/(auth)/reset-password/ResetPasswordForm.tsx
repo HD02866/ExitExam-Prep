@@ -225,7 +225,7 @@ export function ResetPasswordForm({ emailDeliveryConfigured }: ResetPasswordForm
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
+              placeholder="Min 8+ chars (uppercase, lowercase, number)"
               required
             />
 
@@ -340,7 +340,7 @@ export function ResetPasswordForm({ emailDeliveryConfigured }: ResetPasswordForm
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
+              placeholder="Min 8+ chars (uppercase, lowercase, number)"
               required
             />
 

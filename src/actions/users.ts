@@ -11,6 +11,7 @@ import { examAttempts, examRetakeAuthorizations } from '@/db/schema/mysql/attemp
 import { exams } from '@/db/schema/mysql/exams';
 import { requireAdmin } from '@/lib/auth-helpers';
 import { logAdminActivity } from '@/lib/activity-logger';
+import { validatePasswordStrength } from '@/lib/password-policy';
 import {
   isValidUsername,
   issueExistingUserEmailVerificationOtp,
@@ -141,12 +142,18 @@ export async function createStaffAccount(
       }
     }
 
-    if (password.length < 6 || password.length > 128) {
-      return { error: 'Temporary password must be between 6 and 128 characters.' };
-    }
-
     if (!VALID_ROLES.includes(rawRole)) {
       return { error: 'Invalid role specified.' };
+    }
+
+    const pwCheck = validatePasswordStrength(password, {
+      role: rawRole,
+      email,
+      username: normalizedU,
+      label: 'Temporary password',
+    });
+    if (!pwCheck.valid) {
+      return { error: pwCheck.error };
     }
 
     if (departmentId) {
@@ -468,6 +475,7 @@ export async function updateUserRole(userId: string, newRole: UserRole): Promise
     }
 
     let removedAssignments = 0;
+    let revokedSessions = 0;
 
     await mysqlDb.transaction(async (tx) => {
       await tx
@@ -489,6 +497,17 @@ export async function updateUserRole(userId: string, newRole: UserRole): Promise
           removedAssignments = existingCount;
         }
       }
+
+      // Immediately revoke active sessions whenever role changes so old privileges cannot persist
+      const [{ sessionCount }] = await tx
+        .select({ sessionCount: count() })
+        .from(session)
+        .where(eq(session.userId, userId));
+
+      if (sessionCount > 0) {
+        await tx.delete(session).where(eq(session.userId, userId));
+        revokedSessions = sessionCount;
+      }
     });
 
     await logAdminActivity({
@@ -504,6 +523,7 @@ export async function updateUserRole(userId: string, newRole: UserRole): Promise
         previousRole: targetUser.role,
         newRole,
         removedInstructorAssignments: removedAssignments,
+        revokedSessions,
       },
     });
 
@@ -863,10 +883,6 @@ export async function adminSetTemporaryPassword(
     }
 
     const rawTemp = temporaryPassword || '';
-    if (rawTemp.length < 6 || rawTemp.length > 128) {
-      return { error: 'Temporary password must be between 6 and 128 characters long.' };
-    }
-
     const [target] = await mysqlDb
       .select({
         id: profiles.id,
@@ -880,6 +896,15 @@ export async function adminSetTemporaryPassword(
 
     if (!target) {
       return { error: 'Target user not found.' };
+    }
+
+    const pwCheck = validatePasswordStrength(rawTemp, {
+      role: target.role,
+      email: target.email,
+      label: 'Temporary password',
+    });
+    if (!pwCheck.valid) {
+      return { error: pwCheck.error };
     }
 
     const passwordHash = await hashPassword(rawTemp);

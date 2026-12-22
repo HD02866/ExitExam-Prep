@@ -29,6 +29,19 @@ import {
   verifyAndResetPassword,
   verifyExistingUserEmailOtp,
 } from '@/lib/auth-challenges';
+import {
+  checkLoginRateLimit,
+  clearFailedLoginAttempts,
+  recordFailedLoginAttempt,
+} from '@/lib/auth-rate-limit';
+import { validatePasswordStrength } from '@/lib/password-policy';
+import {
+  getTrustedClientIp,
+  isConfiguredHttpsOrigin,
+} from '@/lib/request-security';
+import {
+  SESSION_COOKIE_NAMES as SECURITY_COOKIE_NAMES,
+} from '@/lib/session-security';
 import { isDuplicateKeyError } from '@/lib/db/errors';
 import { mysqlDb } from '@/db/mysql';
 import { account, recoveryCodes, session, user } from '@/db/schema/mysql/auth';
@@ -92,27 +105,8 @@ async function verifyPropagatedSession(expectedToken: string, userId: string): P
 }
 
 async function getClientIpFromHeaders(): Promise<string | null> {
-  // Only trust forwarding headers when deployed behind an explicitly trusted reverse proxy
-  // (e.g. Caddy / IIS / Nginx overwriting/appending peer IP on 127.0.0.1).
-  if (process.env.AUTH_TRUST_PROXY !== 'true') {
-    return null;
-  }
   try {
-    const hdrs = await headers();
-    const xRealIp = hdrs.get('x-real-ip')?.trim();
-    if (xRealIp) {
-      return xRealIp.slice(0, 64);
-    }
-    const xff = hdrs.get('x-forwarded-for');
-    if (xff) {
-      const hops = xff
-        .split(',')
-        .map((h) => h.trim())
-        .filter(Boolean);
-      const rightmost = hops.at(-1);
-      return rightmost ? rightmost.slice(0, 64) : null;
-    }
-    return null;
+    return getTrustedClientIp(await headers());
   } catch {
     return null;
   }
@@ -206,8 +200,14 @@ export async function registerStudent(
     return { error: 'Please provide a valid email address.' };
   }
 
-  if (password.length < 6 || password.length > 128) {
-    return { error: 'Password must be between 6 and 128 characters long.' };
+  const passwordCheck = validatePasswordStrength(password, {
+    role: 'student',
+    email,
+    username: rawUsername || null,
+    label: 'Password',
+  });
+  if (!passwordCheck.valid) {
+    return { error: passwordCheck.error };
   }
 
   const normalizedUsername = rawUsername ? normalizeUsername(rawUsername) : null;
@@ -330,7 +330,7 @@ export async function registerStudent(
 
   try {
     const signInResult = await auth.api.signInEmail({
-      body: { email, password },
+      body: { email, password, rememberMe: false },
       headers: await headers(),
     });
     if (
@@ -376,24 +376,39 @@ export async function loginUser(
   const genericInvalidError =
     'Invalid username, email, or password. Please check your credentials.';
 
+  const ipAddress = await getClientIpFromHeaders();
+  const rateLimit = checkLoginRateLimit({
+    identifier: rawIdentifier,
+    ipAddress,
+  });
+  if (!rateLimit.allowed) {
+    return {
+      error:
+        rateLimit.error ||
+        'Too many failed sign-in attempts. Please wait a few minutes before trying again.',
+    };
+  }
+
   try {
     let signedInUserId: string | null = null;
 
     if (rawIdentifier.includes('@')) {
       const email = normalizeEmail(rawIdentifier);
       const signInResult = await auth.api.signInEmail({
-        body: { email, password },
+        body: { email, password, rememberMe: false },
         headers: await headers(),
       });
       signedInUserId = signInResult?.user?.id ?? null;
     } else {
       if (!isValidUsername(rawIdentifier)) {
+        recordFailedLoginAttempt({ identifier: rawIdentifier, ipAddress });
         return { error: genericInvalidError };
       }
       const signInResult = await auth.api.signInUsername({
         body: {
           username: normalizeUsername(rawIdentifier),
           password,
+          rememberMe: false,
         },
         headers: await headers(),
       });
@@ -401,6 +416,7 @@ export async function loginUser(
     }
 
     if (!signedInUserId) {
+      recordFailedLoginAttempt({ identifier: rawIdentifier, ipAddress });
       return { error: genericInvalidError };
     }
 
@@ -416,15 +432,19 @@ export async function loginUser(
 
     if (!profile) {
       await auth.api.signOut({ headers: await headers() });
+      recordFailedLoginAttempt({ identifier: rawIdentifier, ipAddress });
       return { error: 'User profile not found. Please contact administration.' };
     }
 
     if (profile.accountStatus !== 'active') {
       await auth.api.signOut({ headers: await headers() });
+      recordFailedLoginAttempt({ identifier: rawIdentifier, ipAddress });
       return {
         error: `Your account status is "${profile.accountStatus}". Access denied. Contact support.`,
       };
     }
+
+    clearFailedLoginAttempts({ identifier: rawIdentifier });
 
     const flags = await getCurrentUserAuthFlags(signedInUserId);
     if (flags?.mustChangePassword) {
@@ -434,21 +454,64 @@ export async function loginUser(
     return { success: true, redirectTo: `/${profile.role}` };
   } catch (err: unknown) {
     if (err instanceof APIError) {
+      if (err.statusCode === 429) {
+        return {
+          error:
+            err.message ||
+            'Too many failed sign-in attempts. Please wait a few minutes before trying again.',
+        };
+      }
+      recordFailedLoginAttempt({ identifier: rawIdentifier, ipAddress });
       if (err.statusCode === 403) {
         return { error: err.message };
       }
       return { error: genericInvalidError };
     }
+    recordFailedLoginAttempt({ identifier: rawIdentifier, ipAddress });
     return { error: genericInvalidError };
   }
 }
 
 export async function logoutUser(): Promise<void> {
+  let activeSessionId: string | null = null;
+  try {
+    const current = await getCurrentSession({ touchActivity: false });
+    activeSessionId = current?.session?.id ?? null;
+  } catch {
+    activeSessionId = null;
+  }
+
   try {
     await auth.api.signOut({ headers: await headers() });
   } catch {
-    // Proceed cleanly to login even if session was already invalidated
+    // Proceed cleanly to explicit DB revocation & cookie cleanup
   }
+
+  if (activeSessionId) {
+    await mysqlDb
+      .delete(session)
+      .where(eq(session.id, activeSessionId))
+      .catch(() => undefined);
+  }
+
+  try {
+    const cookieStore = await cookies();
+    const isHttps = isConfiguredHttpsOrigin();
+    for (const name of SECURITY_COOKIE_NAMES) {
+      if (cookieStore.get(name)) {
+        cookieStore.set(name, '', {
+          path: '/',
+          maxAge: 0,
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: isHttps && name.startsWith('__Secure-'),
+        });
+      }
+    }
+  } catch {
+    // Ignore cookie store errors outside mutable request context
+  }
+
   revalidatePath('/', 'layout');
   redirect('/login');
 }
@@ -583,7 +646,7 @@ export async function regenerateOwnRecoveryCode(
 }
 
 export async function updateStudentDepartment(departmentId: string): Promise<AuthActionResult> {
-  const profile = await getCurrentProfile();
+  const profile = await getCurrentProfile({ touchActivity: true });
 
   if (!profile) {
     return { error: 'Unauthorized: Authentication required.' };
@@ -642,7 +705,7 @@ export async function updateOwnProfile(
     return { error: 'Full name must be between 2 and 255 characters.' };
   }
 
-  const profile = await getCurrentProfile();
+  const profile = await getCurrentProfile({ touchActivity: true });
 
   if (!profile) {
     return { error: 'Unauthorized: Authentication required.' };
@@ -745,8 +808,14 @@ export async function completeRequiredPasswordChange(
       return { error: 'Please complete all password fields.' };
     }
 
-    if (newPassword.length < 6 || newPassword.length > 128) {
-      return { error: 'New password must be between 6 and 128 characters long.' };
+    const passwordCheck = validatePasswordStrength(newPassword, {
+      role: profile.role,
+      email: profile.email,
+      username: flags?.username,
+      label: 'New password',
+    });
+    if (!passwordCheck.valid) {
+      return { error: passwordCheck.error };
     }
 
     if (newPassword !== confirmPassword) {

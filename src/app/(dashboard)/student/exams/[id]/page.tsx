@@ -10,6 +10,7 @@ import {
   checkStudentExamEligibility,
   syncExpiredAttemptsForStudent,
 } from '@/lib/db/student-exams';
+import { evaluateRetakeAuthorizationState } from '@/lib/exam-integrity';
 import { ExamInstructionsClient } from './ExamInstructionsClient';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
@@ -91,7 +92,11 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
       .orderBy(desc(examAttempts.attemptNumber)),
     mysqlDb
       .select({
+        id: examRetakeAuthorizations.id,
+        sourceAttemptId: examRetakeAuthorizations.sourceAttemptId,
         additionalAttempts: examRetakeAuthorizations.additionalAttempts,
+        revokedAt: examRetakeAuthorizations.revokedAt,
+        createdAt: examRetakeAuthorizations.createdAt,
       })
       .from(examRetakeAuthorizations)
       .where(
@@ -103,12 +108,19 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
       ),
   ]);
 
-  const authorizedExtraAttempts = retakeAuthRows.reduce(
-    (sum, row) => sum + Number(row.additionalAttempts ?? 0),
-    0
-  );
   const studentAttempts = studentAttemptsRows.map(mapExamAttemptRow);
   const mappedExam = mapExamRow(eligibility.exam);
+  const retakeState = evaluateRetakeAuthorizationState({
+    allowUnlimitedAttempts: Boolean(eligibility.exam.allowUnlimitedAttempts),
+    maxAttempts: Number(eligibility.exam.maxAttempts),
+    attempts: studentAttemptsRows.map((a) => ({
+      id: a.id,
+      attemptNumber: Number(a.attemptNumber),
+      status: a.status,
+      submittedAt: a.submittedAt,
+    })),
+    grants: retakeAuthRows,
+  });
 
   return (
     <ExamInstructionsClient
@@ -116,7 +128,10 @@ export default async function StudentExamInstructionsPage({ params }: PageProps)
       department={eligibility.department}
       course={eligibility.course ?? null}
       attempts={studentAttempts}
-      authorizedExtraAttempts={authorizedExtraAttempts}
+      authorizedExtraAttempts={retakeState.authorizedExtraAttempts}
+      terminationHoldActive={retakeState.terminationHoldActive}
+      terminationRetakeAuthorized={retakeState.terminationRetakeAuthorized}
+      startBlockReason={retakeState.blockReason}
     />
   );
 }

@@ -7,6 +7,7 @@ import * as mysqlSchema from '@/db/schema/mysql/index';
 import { account, authChallenges, recoveryCodes, session, user } from '@/db/schema/mysql/auth';
 import { profiles } from '@/db/schema/mysql/academic';
 import { isEmailDeliveryConfigured, sendTransactionalEmail } from '@/lib/email/mailer';
+import { validatePasswordStrength } from '@/lib/password-policy';
 import {
   buildEmailVerificationOtpEmail,
   buildPasswordResetEmail,
@@ -852,8 +853,12 @@ export async function verifyAndResetPassword(params: {
     return { error: 'Invalid or expired password reset token.' };
   }
 
-  if (!newPassword || newPassword.length < 6 || newPassword.length > 128) {
-    return { error: 'New password must be between 6 and 128 characters long.' };
+  const basePwCheck = validatePasswordStrength(newPassword, {
+    email: identifier,
+    label: 'New password',
+  });
+  if (!basePwCheck.valid) {
+    return { error: basePwCheck.error };
   }
 
   const newPasswordHash = await hashPassword(newPassword);
@@ -924,6 +929,7 @@ export async function verifyAndResetPassword(params: {
     const [targetProfile] = await tx
       .select({
         id: profiles.id,
+        role: profiles.role,
         accountStatus: profiles.accountStatus,
       })
       .from(profiles)
@@ -936,6 +942,15 @@ export async function verifyAndResetPassword(params: {
         .set({ usedAt: serverNow })
         .where(eq(authChallenges.id, challenge.id));
       return { error: 'This account is not eligible for password reset.' };
+    }
+
+    const rolePwCheck = validatePasswordStrength(newPassword, {
+      role: targetProfile.role,
+      email: identifier,
+      label: 'New password',
+    });
+    if (!rolePwCheck.valid) {
+      return { error: rolePwCheck.error };
     }
 
     const [credAccount] = await tx
@@ -1274,8 +1289,11 @@ export async function resetPasswordWithRecoveryCodeChallenge(params: {
     return { error: 'Please enter your email or username, recovery code, and new password.' };
   }
 
-  if (newPassword.length < 6 || newPassword.length > 128) {
-    return { error: 'New password must be between 6 and 128 characters long.' };
+  const basePwCheck = validatePasswordStrength(newPassword, {
+    label: 'New password',
+  });
+  if (!basePwCheck.valid) {
+    return { error: basePwCheck.error };
   }
 
   const isEmailInput = rawIdentifier.includes('@');
@@ -1351,6 +1369,14 @@ export async function resetPasswordWithRecoveryCodeChallenge(params: {
 
     if (!foundUser || foundUser.accountStatus !== 'active') {
       return { error: genericFailure };
+    }
+
+    const rolePwCheck = validatePasswordStrength(newPassword, {
+      role: foundUser.role ?? undefined,
+      label: 'New password',
+    });
+    if (!rolePwCheck.valid) {
+      return { error: rolePwCheck.error };
     }
 
     const [activeCode] = await tx

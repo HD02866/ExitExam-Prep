@@ -18,6 +18,7 @@ import {
   ExamThemeToggleButton,
   useExamTheme,
 } from '@/components/exams/ExamRoomTheme';
+import { SessionActivityMonitor } from '@/components/layout/SessionActivityMonitor';
 import type { OptionKey, SafeExamRoomSession, ViolationEventType } from '@/types/database.types';
 import {
   AlertTriangle,
@@ -504,6 +505,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
         isDark ? 'portal-dark bg-[#0B1220] text-slate-100' : 'bg-[#F8FAFC] text-slate-900'
       }`}
     >
+      <SessionActivityMonitor role="student" />
       {/* Distraction-Free Institutional Exam Header */}
       <header
         className={`sticky top-0 z-20 border-b backdrop-blur-sm ${
@@ -844,7 +846,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
                 {currentQuestion.text}
               </div>
 
-              <div role="radiogroup" aria-label="Answer Options" className="space-y-3 pt-1">
+              <div role="radiogroup" aria-label="Answer Options" className="space-y-3 pt-1 min-w-0">
                 {currentQuestion.options.map((opt) => {
                   const isSelected = answers[currentQuestion.order] === opt.key;
                   return (
@@ -855,7 +857,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
                       aria-checked={isSelected}
                       onClick={() => handleSelectOption(currentQuestion.order, opt.key)}
                       disabled={isSubmitting || secondsLeft <= 0}
-                      className={`w-full text-left p-4 rounded-xl border-2 transition-colors flex items-start gap-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1D4ED8] ${
+                      className={`w-full min-w-0 max-w-full text-left p-4 rounded-xl border-2 transition-colors flex items-start gap-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1D4ED8] ${
                         isSelected
                           ? isDark
                             ? 'border-[#3B82F6] bg-[#142B4D] shadow-xs'
@@ -866,7 +868,7 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
                       }`}
                     >
                       <span
-                        className={`h-8 w-8 rounded-lg font-mono text-sm font-bold flex items-center justify-center shrink-0 transition-colors ${
+                        className={`exam-option-label h-8 w-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                           isSelected
                             ? 'bg-[#1D4ED8] text-white'
                             : isDark
@@ -877,11 +879,11 @@ export function ExamRunnerClient({ examId, session }: ExamRunnerClientProps) {
                         {opt.key}
                       </span>
                       <span
-                        className={`flex-1 min-w-0 text-[15px] sm:text-base font-medium leading-relaxed pt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] ${
+                        className={`exam-option-text flex-1 min-w-0 pt-0.5 whitespace-pre-wrap ${
                           isSelected
                             ? isDark
-                              ? 'text-white font-semibold'
-                              : 'text-[#142B4D] font-semibold'
+                              ? 'text-white'
+                              : 'text-[#142B4D]'
                             : isDark
                               ? 'text-slate-100'
                               : 'text-slate-800'

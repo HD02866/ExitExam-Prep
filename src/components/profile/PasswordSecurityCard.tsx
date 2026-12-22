@@ -104,7 +104,7 @@ export function PasswordSecurityCard() {
               autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Minimum 6 characters"
+              placeholder="Min 8+ chars (uppercase, lowercase, number)"
               required
             />
 

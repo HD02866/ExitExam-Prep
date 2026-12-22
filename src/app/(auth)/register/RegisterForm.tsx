@@ -53,8 +53,15 @@ export function RegisterForm({ departments }: RegisterFormProps) {
     setIsLoading(true);
     setErrorMessage(null);
 
-    if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters long.');
+    if (
+      password.length < 8 ||
+      !/[a-z]/.test(password) ||
+      !/[A-Z]/.test(password) ||
+      !/[0-9]/.test(password)
+    ) {
+      setErrorMessage(
+        'Password must be at least 8 characters and include uppercase, lowercase, and a number.'
+      );
       setIsLoading(false);
       return;
     }
@@ -202,8 +209,8 @@ export function RegisterForm({ departments }: RegisterFormProps) {
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
-              helperText="Use a secure password with at least 6 characters"
+              placeholder="At least 8 characters (A-Z, a-z, 0-9)"
+              helperText="Use 8+ characters with at least one uppercase letter, lowercase letter, and number"
               required
             />
 

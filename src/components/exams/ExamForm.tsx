@@ -7,7 +7,14 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Alert } from '@/components/ui/Alert';
 import { createExam, updateExam } from '@/actions/exams';
-import type { Department, Course, Exam, ExamType } from '@/types/database.types';
+import { RESULT_REVIEW_MODE_LIST } from '@/lib/result-review';
+import type {
+  Department,
+  Course,
+  Exam,
+  ExamType,
+  ResultReviewMode,
+} from '@/types/database.types';
 import { BookOpen, Award, ArrowLeft, Save } from 'lucide-react';
 import Link from 'next/link';
 
@@ -62,6 +69,9 @@ export function ExamForm({
   );
   const [passingScore, setPassingScore] = useState<number>(
     initialData?.passing_score || 50
+  );
+  const [resultReviewMode, setResultReviewMode] = useState<ResultReviewMode>(
+    initialData?.result_review_mode || 'no_review'
   );
 
   const [isLoading, setIsLoading] = useState(false);
@@ -131,6 +141,9 @@ export function ExamForm({
           : String(maxAttempts)
     );
     formData.append('passingScore', String(passingScore));
+    if (!isEditing) {
+      formData.append('resultReviewMode', resultReviewMode);
+    }
 
     let result;
     if (isEditing && initialData) {
@@ -418,6 +431,39 @@ export function ExamForm({
             </div>
           )}
         </div>
+
+        {!isEditing && (
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div>
+              <label className="block text-sm font-medium text-slate-700">
+                Post-Submission Result Review Policy
+              </label>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Choose what students can review after submitting or completing this examination. Defaults to No Review.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {RESULT_REVIEW_MODE_LIST.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setResultReviewMode(opt.value)}
+                  className={`text-left p-3.5 rounded-xl border transition-all ${
+                    resultReviewMode === opt.value
+                      ? 'border-[#1D4ED8] bg-blue-50/70 ring-2 ring-blue-100'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="block text-xs font-bold text-slate-900">{opt.label}</span>
+                  <span className="block text-[11px] text-slate-500 mt-1 leading-relaxed">
+                    {opt.description}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Form Submission Actions */}

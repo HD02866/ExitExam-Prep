@@ -17,6 +17,7 @@ import {
   type IntegrityOverviewData,
 } from '@/lib/db/exam-integrity-review';
 import { verifyDepartmentAuthorization } from '@/lib/db/exams';
+import { evaluateRetakeAuthorizationState } from '@/lib/exam-integrity';
 
 export interface AuthorizeRetakeInput {
   examId: string;
@@ -120,12 +121,6 @@ export async function authorizeAdditionalExamAttempt(
       return { error: 'Examination not found.' };
     }
 
-    if (examRow.allowUnlimitedAttempts) {
-      return {
-        error: 'This examination already permits unlimited sequential attempts.',
-      };
-    }
-
     const isAuthorized = await verifyDepartmentAuthorization(
       profile.id,
       profile.role,
@@ -161,6 +156,7 @@ export async function authorizeAdditionalExamAttempt(
             id: examAttempts.id,
             status: examAttempts.status,
             attemptNumber: examAttempts.attemptNumber,
+            submittedAt: examAttempts.submittedAt,
           })
           .from(examAttempts)
           .where(
@@ -172,7 +168,11 @@ export async function authorizeAdditionalExamAttempt(
           .orderBy(desc(examAttempts.attemptNumber)),
         tx
           .select({
+            id: examRetakeAuthorizations.id,
+            sourceAttemptId: examRetakeAuthorizations.sourceAttemptId,
             additionalAttempts: examRetakeAuthorizations.additionalAttempts,
+            revokedAt: examRetakeAuthorizations.revokedAt,
+            createdAt: examRetakeAuthorizations.createdAt,
           })
           .from(examRetakeAuthorizations)
           .where(
@@ -184,17 +184,18 @@ export async function authorizeAdditionalExamAttempt(
           ),
       ]);
 
-      if (attemptRows.length === 0) {
-        return {
-          error:
-            'This student has not recorded any attempt for this examination yet.',
-        };
-      }
+      const evalState = evaluateRetakeAuthorizationState({
+        allowUnlimitedAttempts: Boolean(examRow.allowUnlimitedAttempts),
+        maxAttempts: Number(examRow.maxAttempts),
+        attempts: attemptRows,
+        grants: existingRetakeRows,
+      });
 
-      if (attemptRows.some((a) => a.status === 'in_progress')) {
+      if (!evalState.canAuthorizeRetake) {
         return {
           error:
-            'Cannot authorize an additional attempt while the student currently has an active in-progress attempt.',
+            evalState.authorizeBlockedReason ||
+            'A retake authorization cannot be granted for this attempt right now.',
         };
       }
 
@@ -204,18 +205,30 @@ export async function authorizeAdditionalExamAttempt(
         if (!matched) {
           return { error: 'Referenced source attempt does not match this student and examination.' };
         }
+        // Whenever a termination hold is active, authorization must reference the latest terminated attempt.
+        if (
+          evalState.terminationHoldActive &&
+          matched.id !== evalState.latestTerminatedAttemptId
+        ) {
+          return {
+            error:
+              'When a termination hold is active, retake authorization must reference the student’s latest terminated attempt.',
+          };
+        }
         resolvedSourceAttemptId = matched.id;
       } else {
-        const latestTerminated = attemptRows.find((a) => a.status === 'terminated');
-        resolvedSourceAttemptId = latestTerminated?.id ?? attemptRows[0].id;
+        resolvedSourceAttemptId =
+          evalState.latestTerminatedAttemptId ?? attemptRows[0].id;
       }
 
-      const previousExtra = existingRetakeRows.reduce(
-        (sum, r) => sum + Number(r.additionalAttempts ?? 0),
-        0
-      );
-      const previousEffectiveMax = Number(examRow.maxAttempts) + previousExtra;
-      const newEffectiveMax = previousEffectiveMax + additionalAttempts;
+      // Every termination-linked grant (on BOTH unlimited- and limited-attempt exams)
+      // strictly authorizes exactly 1 post-termination retake attempt.
+      const effectiveGrantedCount = evalState.terminationHoldActive
+        ? 1
+        : additionalAttempts;
+
+      const previousEffectiveMax = evalState.effectiveMaxAttempts;
+      const newEffectiveMax = previousEffectiveMax + effectiveGrantedCount;
 
       await tx.insert(examRetakeAuthorizations).values({
         id: authorizationId,
@@ -226,16 +239,18 @@ export async function authorizeAdditionalExamAttempt(
         authorizedByName: profile.full_name,
         authorizedByEmail: profile.email,
         authorizedByRole: authorizedRole,
-        additionalAttempts,
+        additionalAttempts: effectiveGrantedCount,
         reason,
       });
 
       return {
         success: true,
         sourceAttemptId: resolvedSourceAttemptId,
+        effectiveGrantedCount,
         attemptsUsed: attemptRows.length,
         previousEffectiveMax,
         newEffectiveMax,
+        wasTerminationHold: evalState.terminationHoldActive,
       };
     });
 
@@ -260,7 +275,8 @@ export async function authorizeAdditionalExamAttempt(
         studentName: studentRow.fullName,
         studentEmail: studentRow.email,
         authorizedByRole: authorizedRole,
-        additionalAttempts,
+        additionalAttempts: txResult.effectiveGrantedCount,
+        wasTerminationHold: txResult.wasTerminationHold,
         reason,
         attemptsUsed: txResult.attemptsUsed,
         previousEffectiveMaxAttempts: txResult.previousEffectiveMax,
@@ -280,7 +296,7 @@ export async function authorizeAdditionalExamAttempt(
     return {
       success: true,
       authorizationId,
-      additionalAttempts,
+      additionalAttempts: txResult.effectiveGrantedCount,
       previousEffectiveMaxAttempts: txResult.previousEffectiveMax,
       newEffectiveMaxAttempts: txResult.newEffectiveMax,
     };
@@ -403,6 +419,8 @@ export async function revokeRetakeAuthorization(
           .select({
             id: examAttempts.id,
             status: examAttempts.status,
+            attemptNumber: examAttempts.attemptNumber,
+            submittedAt: examAttempts.submittedAt,
           })
           .from(examAttempts)
           .where(
@@ -441,6 +459,33 @@ export async function revokeRetakeAuthorization(
         .filter((r) => r.id !== lockedAuth.id)
         .reduce((sum, r) => sum + Number(r.additionalAttempts ?? 0), 0);
       const newEffectiveMax = Number(examRow.maxAttempts) + otherExtra;
+
+      if (lockedAuth.sourceAttemptId) {
+        const sourceAtt = attemptRows.find((a) => a.id === lockedAuth.sourceAttemptId);
+        if (
+          sourceAtt &&
+          attemptRows.some((a) => Number(a.attemptNumber) > Number(sourceAtt.attemptNumber))
+        ) {
+          return {
+            error:
+              'Cannot revoke this authorization because the student has already used the granted retake attempt(s).',
+          };
+        }
+      } else if (examRow.allowUnlimitedAttempts) {
+        const grantMs = lockedAuth.createdAt ? new Date(lockedAuth.createdAt).getTime() : 0;
+        const consumedByPostTerm = attemptRows.some((a) => {
+          if (a.status !== 'terminated') return false;
+          const termMs = a.submittedAt ? new Date(a.submittedAt).getTime() : 0;
+          if (!termMs || grantMs < termMs) return false;
+          return attemptRows.some((b) => Number(b.attemptNumber) > Number(a.attemptNumber));
+        });
+        if (consumedByPostTerm) {
+          return {
+            error:
+              'Cannot revoke this authorization because the student has already used the granted retake attempt(s).',
+          };
+        }
+      }
 
       if (!examRow.allowUnlimitedAttempts && attemptRows.length > newEffectiveMax) {
         return {

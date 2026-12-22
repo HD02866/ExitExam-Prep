@@ -61,7 +61,10 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
     setActionError(null);
     setActionSuccess(null);
 
-    const parsedCount = Number.parseInt(additionalAttempts, 10) || 1;
+    const isTerminationHold = selectedAttempt.studentStats.terminationHoldActive;
+    const parsedCount = isTerminationHold
+      ? 1
+      : Number.parseInt(additionalAttempts, 10) || 1;
     const res = await authorizeAdditionalExamAttempt({
       examId: selectedAttempt.examId,
       studentId: selectedAttempt.student.id,
@@ -78,7 +81,9 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
     }
 
     setActionSuccess(
-      `Authorized +${res.additionalAttempts ?? parsedCount} additional attempt(s) for ${selectedAttempt.student.fullName} (new limit: ${res.newEffectiveMaxAttempts}).`
+      isTerminationHold
+        ? `Authorized 1 explicit post-termination retake attempt for ${selectedAttempt.student.fullName}. Original termination record remains preserved.`
+        : `Authorized +${res.additionalAttempts ?? parsedCount} additional attempt(s) for ${selectedAttempt.student.fullName} (new limit: ${res.newEffectiveMaxAttempts}).`
     );
     setSelectedAttempt(null);
     setReason('');
@@ -181,6 +186,14 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
                     <Badge variant={integrityVariant}>
                       {att.integrityStatus.replace('_', ' ')}
                     </Badge>
+                    {att.studentStats.isLatestAttempt &&
+                      att.studentStats.terminationHoldActive && (
+                        <Badge variant="danger">Awaiting Retake Authorization</Badge>
+                      )}
+                    {att.studentStats.isLatestAttempt &&
+                      att.studentStats.terminationRetakeAuthorized && (
+                        <Badge variant="info">Retake Authorized</Badge>
+                      )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
@@ -188,12 +201,18 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
                       Violations: {att.violationCount}
                     </span>
                     <span>
-                      Usage: <strong>{att.studentStats.attemptsUsed} / {att.studentStats.effectiveMaxAttempts}</strong>
-                      {att.studentStats.authorizedExtraAttempts > 0 && (
-                        <span className="text-emerald-700 font-semibold ml-1">
-                          (+{att.studentStats.authorizedExtraAttempts})
-                        </span>
-                      )}
+                      Usage:{' '}
+                      <strong>
+                        {att.studentStats.allowUnlimitedAttempts
+                          ? `${att.studentStats.attemptsUsed} (Unlimited)`
+                          : `${att.studentStats.attemptsUsed} / ${att.studentStats.effectiveMaxAttempts}`}
+                      </strong>
+                      {!att.studentStats.allowUnlimitedAttempts &&
+                        att.studentStats.authorizedExtraAttempts > 0 && (
+                          <span className="text-emerald-700 font-semibold ml-1">
+                            (+{att.studentStats.authorizedExtraAttempts})
+                          </span>
+                        )}
                     </span>
                     {att.percentage !== null && (
                       <span>
@@ -204,17 +223,11 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={
-                        att.studentStats.hasActiveAttempt ||
-                        att.studentStats.allowUnlimitedAttempts
-                      }
+                      disabled={!att.studentStats.canAuthorizeRetake}
                       onClick={() => openAuthorizeModal(att)}
                       title={
-                        att.studentStats.allowUnlimitedAttempts
-                          ? 'Exam allows unlimited sequential attempts'
-                          : att.studentStats.hasActiveAttempt
-                            ? 'Student currently has an active in-progress attempt'
-                            : 'Authorize an additional retake attempt with audit reason'
+                        att.studentStats.authorizeBlockedReason ||
+                        'Authorize an additional retake attempt with audit reason'
                       }
                     >
                       <RotateCcw className="h-3.5 w-3.5 mr-1" />
@@ -302,7 +315,7 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
                   <th className="py-2.5 px-3">Student</th>
                   <th className="py-2.5 px-3">Extra Granted</th>
                   <th className="py-2.5 px-3">Authorized By</th>
-                  <th className="py-2.5 px-3">Reason</th>
+                  <th className="py-2.5 px-3">Reason &amp; Status</th>
                   <th className="py-2.5 px-3">Authorized At</th>
                 </tr>
               </thead>
@@ -318,7 +331,9 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
                       )}
                     </td>
                     <td className="py-2.5 px-3">
-                      <Badge variant="info">+{authItem.additionalAttempts}</Badge>
+                      <Badge variant={authItem.revokedAt ? 'default' : 'info'}>
+                        +{authItem.additionalAttempts}
+                      </Badge>
                     </td>
                     <td className="py-2.5 px-3">
                       <span className="font-medium text-slate-800">
@@ -326,7 +341,16 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
                       </span>{' '}
                       <Badge role={authItem.authorizedByRole} size="sm" />
                     </td>
-                    <td className="py-2.5 px-3 text-slate-700 max-w-xs">{authItem.reason}</td>
+                    <td className="py-2.5 px-3 text-slate-700 max-w-xs space-y-1">
+                      <p>{authItem.reason}</p>
+                      {authItem.revokedAt ? (
+                        <Badge variant="danger" size="sm">Revoked</Badge>
+                      ) : authItem.isConsumed ? (
+                        <Badge variant="default" size="sm">Consumed</Badge>
+                      ) : (
+                        <Badge variant="success" size="sm">Active Grant</Badge>
+                      )}
+                    </td>
                     <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
                       {new Date(authItem.createdAt).toLocaleString()}
                     </td>
@@ -360,32 +384,39 @@ export function ExamIntegrityReviewPanel({ review }: ExamIntegrityReviewPanelPro
                 {selectedAttempt.student.username ? ` (@${selectedAttempt.student.username})` : ''}
               </div>
               <div>
-                <strong>Current Usage:</strong> {selectedAttempt.studentStats.attemptsUsed} /{' '}
-                {selectedAttempt.studentStats.effectiveMaxAttempts} (Base limit:{' '}
-                {selectedAttempt.studentStats.baseMaxAttempts}
-                {selectedAttempt.studentStats.authorizedExtraAttempts > 0
-                  ? `, Extra authorized: +${selectedAttempt.studentStats.authorizedExtraAttempts}`
-                  : ''}
-                )
+                <strong>Current Usage:</strong>{' '}
+                {selectedAttempt.studentStats.allowUnlimitedAttempts
+                  ? `${selectedAttempt.studentStats.attemptsUsed} attempt(s) (Unlimited policy — termination hold active)`
+                  : `${selectedAttempt.studentStats.attemptsUsed} / ${selectedAttempt.studentStats.effectiveMaxAttempts} (Base limit: ${selectedAttempt.studentStats.baseMaxAttempts}${
+                      selectedAttempt.studentStats.authorizedExtraAttempts > 0
+                        ? `, Extra authorized: +${selectedAttempt.studentStats.authorizedExtraAttempts}`
+                        : ''
+                    })`}
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Additional Attempts to Grant
-              </label>
-              <select
-                value={additionalAttempts}
-                onChange={(e) => setAdditionalAttempts(e.target.value)}
-                className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
-              >
-                {[1, 2, 3, 4, 5, 10].map((num) => (
-                  <option key={num} value={String(num)}>
-                    +{num} Additional Attempt{num > 1 ? 's' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {selectedAttempt.studentStats.terminationHoldActive ? (
+              <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
+                Authorizing a terminated attempt grants <strong>1 explicit one-time post-termination retake attempt</strong> linked to Attempt #{selectedAttempt.attemptNumber}. Original termination history stays permanently preserved.
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Additional Attempts to Grant
+                </label>
+                <select
+                  value={additionalAttempts}
+                  onChange={(e) => setAdditionalAttempts(e.target.value)}
+                  className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-[#1D4ED8]"
+                >
+                  {[1, 2, 3, 4, 5, 10].map((num) => (
+                    <option key={num} value={String(num)}>
+                      +{num} Additional Attempt{num > 1 ? 's' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <Input
               label="Mandatory Authorization Reason"

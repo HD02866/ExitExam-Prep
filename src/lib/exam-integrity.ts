@@ -149,3 +149,171 @@ export function getViolationEventLabel(eventType: ViolationEventType): string {
       return 'Fullscreen request declined or unsupported';
   }
 }
+
+export interface RetakeAttemptSnapshot {
+  id: string;
+  attemptNumber: number;
+  status: string;
+  submittedAt?: Date | string | null;
+}
+
+export interface RetakeGrantSnapshot {
+  id: string;
+  sourceAttemptId: string | null;
+  additionalAttempts: number;
+  revokedAt?: Date | string | null;
+  createdAt?: Date | string | null;
+}
+
+export interface RetakeAuthorizationEvaluation {
+  hasTerminatedAttempt: boolean;
+  latestAttemptId: string | null;
+  latestAttemptStatus: string | null;
+  latestTerminatedAttemptId: string | null;
+  latestTerminatedAttemptNumber: number | null;
+  /** True iff the latest attempt is `terminated` and NO active unconsumed grant covers it. */
+  terminationHoldActive: boolean;
+  /** True iff the latest attempt is `terminated` and an active unconsumed grant explicitly authorizes a retake. */
+  terminationRetakeAuthorized: boolean;
+  /** Remaining authorized slots specifically tied to the latest termination. */
+  terminationGrantsRemaining: number;
+  /** Total active non-revoked extra attempts across all grants for this student+exam. */
+  authorizedExtraAttempts: number;
+  /** Effective max attempts for limited-attempt exams. */
+  effectiveMaxAttempts: number;
+  hasActiveAttempt: boolean;
+  /** True iff the student may start a new attempt right now (excluding resuming an active one). */
+  canStartNewAttempt: boolean;
+  /** User-facing reason when `canStartNewAttempt` is false. */
+  blockReason: string | null;
+  /** True iff authorized staff can issue a new retake grant for this student+exam right now. */
+  canAuthorizeRetake: boolean;
+  /** Staff-facing reason when `canAuthorizeRetake` is false. */
+  authorizeBlockedReason: string | null;
+}
+
+function toTimestampMs(value: Date | string | null | undefined): number {
+  if (!value) return 0;
+  const ms = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Authoritative shared rule for termination holds and staff-controlled retake authorization.
+ *
+ * Mandatory business rule:
+ *   Termination ALWAYS overrides `allow_unlimited_attempts`.
+ *   A student whose latest attempt is `terminated` cannot start a new attempt on either
+ *   limited- or unlimited-attempt exams until authorized staff explicitly issues an active,
+ *   unconsumed retake grant linked to that termination.
+ */
+export function evaluateRetakeAuthorizationState(params: {
+  allowUnlimitedAttempts: boolean;
+  maxAttempts: number;
+  attempts: RetakeAttemptSnapshot[];
+  grants: RetakeGrantSnapshot[];
+}): RetakeAuthorizationEvaluation {
+  const isUnlimited = Boolean(params.allowUnlimitedAttempts);
+  const baseMaxAttempts = Math.max(1, Number(params.maxAttempts || 1));
+
+  const attemptsDesc = [...params.attempts].sort(
+    (a, b) => Number(b.attemptNumber) - Number(a.attemptNumber)
+  );
+  const activeGrants = params.grants.filter((g) => !g.revokedAt);
+
+  const hasActiveAttempt = attemptsDesc.some((a) => a.status === 'in_progress');
+  const latestAttempt = attemptsDesc[0] ?? null;
+  const latestTerminated = attemptsDesc.find((a) => a.status === 'terminated') ?? null;
+  const latestIsTerminated = latestAttempt?.status === 'terminated';
+
+  const authorizedExtraAttempts = activeGrants.reduce(
+    (sum, g) => sum + Math.max(0, Number(g.additionalAttempts ?? 0)),
+    0
+  );
+  const effectiveMaxAttempts = baseMaxAttempts + authorizedExtraAttempts;
+
+  let terminationGrantsRemaining = 0;
+  if (latestTerminated) {
+    const latestTermNumber = Number(latestTerminated.attemptNumber);
+    const postTermAttempts = attemptsDesc.filter(
+      (a) => Number(a.attemptNumber) > latestTermNumber
+    ).length;
+    const termEndedMs = toTimestampMs(latestTerminated.submittedAt);
+
+    const grantsForLatestTerm = activeGrants.filter((g) => {
+      if (g.sourceAttemptId) {
+        return g.sourceAttemptId === latestTerminated.id;
+      }
+      // Backward compatibility for legacy grants created without explicit sourceAttemptId
+      const grantMs = toTimestampMs(g.createdAt);
+      return termEndedMs > 0 && grantMs >= termEndedMs;
+    });
+
+    const grantedForLatestTerm = grantsForLatestTerm.reduce(
+      (sum, g) => sum + Math.max(0, Number(g.additionalAttempts ?? 0)),
+      0
+    );
+    terminationGrantsRemaining = Math.max(0, grantedForLatestTerm - postTermAttempts);
+  }
+
+  const terminationHoldActive = latestIsTerminated && terminationGrantsRemaining === 0;
+  const terminationRetakeAuthorized = latestIsTerminated && terminationGrantsRemaining > 0;
+
+  let canStartNewAttempt = true;
+  let blockReason: string | null = null;
+
+  if (hasActiveAttempt) {
+    canStartNewAttempt = false;
+    blockReason = 'An examination attempt is already in progress. Please resume it.';
+  } else if (terminationHoldActive) {
+    canStartNewAttempt = false;
+    if (!isUnlimited && attemptsDesc.length >= effectiveMaxAttempts) {
+      blockReason = `Maximum attempts reached (${effectiveMaxAttempts}) for this examination. Your previous attempt was terminated; an administrator or authorized instructor must explicitly authorize a retake.`;
+    } else {
+      blockReason =
+        'Your previous examination attempt was terminated due to integrity violations. An administrator or authorized instructor must explicitly authorize a retake before you can start another attempt.';
+    }
+  } else if (!isUnlimited && attemptsDesc.length >= effectiveMaxAttempts) {
+    canStartNewAttempt = false;
+    blockReason = `Maximum attempts reached (${effectiveMaxAttempts}) for this examination.`;
+  }
+
+  let canAuthorizeRetake = true;
+  let authorizeBlockedReason: string | null = null;
+
+  if (hasActiveAttempt) {
+    canAuthorizeRetake = false;
+    authorizeBlockedReason = 'Student currently has an active in-progress attempt.';
+  } else if (attemptsDesc.length === 0) {
+    canAuthorizeRetake = false;
+    authorizeBlockedReason = 'Student has not recorded any attempt for this examination yet.';
+  } else if (latestIsTerminated && terminationGrantsRemaining > 0) {
+    canAuthorizeRetake = false;
+    authorizeBlockedReason =
+      'A retake authorization has already been granted for this terminated attempt and is waiting to be used.';
+  } else if (isUnlimited && !latestIsTerminated) {
+    canAuthorizeRetake = false;
+    authorizeBlockedReason =
+      'Unlimited sequential attempts are enabled; staff authorization is only required after a terminated attempt.';
+  }
+
+  return {
+    hasTerminatedAttempt: Boolean(latestTerminated),
+    latestAttemptId: latestAttempt?.id ?? null,
+    latestAttemptStatus: latestAttempt?.status ?? null,
+    latestTerminatedAttemptId: latestTerminated?.id ?? null,
+    latestTerminatedAttemptNumber: latestTerminated
+      ? Number(latestTerminated.attemptNumber)
+      : null,
+    terminationHoldActive,
+    terminationRetakeAuthorized,
+    terminationGrantsRemaining,
+    authorizedExtraAttempts,
+    effectiveMaxAttempts,
+    hasActiveAttempt,
+    canStartNewAttempt,
+    blockReason,
+    canAuthorizeRetake,
+    authorizeBlockedReason,
+  };
+}

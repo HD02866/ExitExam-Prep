@@ -1,3 +1,4 @@
+import { normalizeResultReviewMode } from '@/lib/result-review';
 import type {
   MySqlProfile,
   MySqlDepartment,
@@ -121,6 +122,7 @@ export function mapExamRow(row: MySqlExam): Exam {
     total_questions: Number(row.totalQuestions),
     max_attempts: Number(row.maxAttempts),
     allow_unlimited_attempts: Boolean(row.allowUnlimitedAttempts),
+    result_review_mode: normalizeResultReviewMode(row.resultReviewMode),
     passing_score: Number(row.passingScore),
     status: row.status,
     created_by: row.createdBy,

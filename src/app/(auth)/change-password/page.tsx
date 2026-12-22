@@ -5,7 +5,7 @@ import { ChangePasswordForm } from './ChangePasswordForm';
 export const dynamic = 'force-dynamic';
 
 export default async function ChangePasswordPage() {
-  const profile = await getCurrentProfile();
+  const profile = await getCurrentProfile({ touchActivity: true });
   if (!profile) {
     redirect('/login');
   }
